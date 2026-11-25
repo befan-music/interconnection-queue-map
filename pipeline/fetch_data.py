@@ -241,6 +241,10 @@ def census():
     download("US Census 2020 tract centers of population",
              "https://www2.census.gov/geo/docs/reference/cenpop2020/tract/CenPop2020_Mean_TR.txt",
              RAW / "census" / "CenPop2020_Mean_TR.txt")
+    # gazetteer: every town and county with its coordinates, for the map's place search
+    for kind in ("place", "counties"):
+        download("US Census Gazetteer", f"https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/"
+                 f"2024_Gaz_{kind}_national.zip", RAW / "census" / f"2024_Gaz_{kind}_national.zip")
 
 
 SOURCES = {f.__name__: f for f in (

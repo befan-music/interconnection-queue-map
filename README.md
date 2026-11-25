@@ -139,8 +139,9 @@ Signals: **green** ≥ 250 MW after queue · **yellow** 75–250 MW · **red** <
 
 The atlas opens as a three-step flow. **1 Project:** the developer describes their project (technology,
 size, stage, queue date, target date, study cost, permits, local opposition, offtake).
-**2 Location:** they search for or click their substation; the map is coloured by risk grade for that
-project size. **3 Score:** the page returns
+**2 Location:** they type a town, county or substation (Census gazetteer, `map/data/places.json`) or click
+anywhere on the map; a place connects at the nearest modelled substation of 100 kV or more. Up to five
+locations can be added. **3 Score:** a comparison table of all locations, then for the selected one
 the chance of reaching operation, the chance of being online by the target year, the expected online year,
 network-upgrade cost, the drivers in percentage points, and comparable past projects. It exports to PDF.
 

@@ -15,6 +15,22 @@
     "source": "BLM via HIFLD: Not_open_to_solar_application",
     "url": "https://services1.arcgis.com/Hp6G80Pky0om7QvQ/arcgis/rest/services/Not_open_to_solar_application/FeatureServer/0"
   },
+  "data/raw/census/2024_Gaz_counties_national.zip": {
+    "bytes": 141679,
+    "note": "",
+    "retrieved_utc": "2026-11-25T06:42:19+00:00",
+    "sha256": "3c337402b5c6e8d5aa26b4278ccf4edc8989f2683765b3ffbf22296cdb2df3a0",
+    "source": "US Census Gazetteer",
+    "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_counties_national.zip"
+  },
+  "data/raw/census/2024_Gaz_place_national.zip": {
+    "bytes": 1221402,
+    "note": "",
+    "retrieved_utc": "2026-11-25T06:42:19+00:00",
+    "sha256": "cf262fc92b2326f7a8c62a89d156a60eb17d64d6d35f7a62310c43bb08972c06",
+    "source": "US Census Gazetteer",
+    "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_place_national.zip"
+  },
   "data/raw/census/CenPop2020_Mean_TR.txt": {
     "bytes": 3583604,
     "note": "",

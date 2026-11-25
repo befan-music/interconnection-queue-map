@@ -240,8 +240,32 @@ details.claim summary:hover { background: var(--panel-2); border-radius: 8px; }
 .step input, .step select { box-sizing: border-box; }
 .f2 label, .f1 label { min-width: 0; }
 .f1 label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
-.selcard { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: center; padding: 12px; border-radius: 8px; background: var(--panel-2); border-left: 4px solid var(--c); }
-.selcard small { display: block; color: var(--muted); font-size: 12px; }
+.pin-n { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--panel); font: 600 12px/1 var(--f-mono); }
+.on .pin-n { background: var(--accent); color: var(--accent-ink); }
+.nm { display: grid; min-width: 0; }
+.nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm small { color: var(--muted); font-size: 11.5px; }
+.sitelist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sitelist li { display: grid; grid-template-columns: 1fr auto; align-items: center; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel-2); }
+.sitelist li.on { border-color: var(--accent); }
+.sitelist .pick { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; border: 0; background: none; padding: 8px 10px; text-align: left; min-width: 0; }
+.sitelist .pc { font: 600 16px/1 var(--f-mono); }
+.sitelist .rm { border: 0; background: none; color: var(--muted); font-size: 18px; padding: 0 12px; align-self: stretch; }
+.sitelist .rm:hover { color: var(--bad); }
+.maplibregl-marker { position: absolute; top: 0; left: 0; will-change: transform; }
+.mpin { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--panel); background: var(--ink); color: var(--panel); font: 700 13px/1 var(--f-mono); box-shadow: var(--shadow); padding: 0; }
+.mpin.on { background: var(--accent); color: var(--accent-ink); width: 30px; height: 30px; }
+table.cmp { font-size: 12.5px; }
+table.cmp th { padding: 4px 6px; }
+table.cmp td { padding: 6px; vertical-align: middle; }
+table.cmp { table-layout: fixed; }
+table.cmp th:first-child { width: 48%; }
+table.cmp td:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; }
+table.cmp .nm b, table.cmp .nm small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.cmp tbody tr { cursor: pointer; }
+table.cmp tbody tr:hover, table.cmp tbody tr.on { background: var(--panel-2); }
+.site-head { display: flex; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px solid var(--rule); }
+.site-head .pin-n { background: var(--accent); color: var(--accent-ink); }
 .btn-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .btn-row .cta { flex: 1; }
 .res-head { display: grid; gap: 2px; }
@@ -325,14 +349,11 @@ details.claim summary:hover { background: var(--panel-2); border-radius: 8px; }
     <!-- step 2: where it connects -->
     <section class="step" data-pane="2" hidden>
       <div class="search">
-        <label for="q">Substation<input type="search" id="q" placeholder="Search, or click the map" autocomplete="off"></label>
+        <label for="q"><span class="eyebrow-row">Add a location<button class="info" data-info="location" aria-label="How locations work">i</button></span>
+          <input type="search" id="q" placeholder="Town, county or substation, or click the map" autocomplete="off"></label>
         <ul class="results" id="results" hidden></ul>
       </div>
-      <div id="selCard"></div>
-      <div class="sites">
-        <div class="eyebrow-row"><span class="eyebrow" id="sitesTitle">Best sites in view</span><button class="info" data-info="sites" aria-label="How sites are ranked">i</button></div>
-        <div id="sites"></div>
-      </div>
+      <div id="siteList"></div>
     </section>
 
     <!-- step 3: the score -->
@@ -582,50 +603,10 @@ function renderKey() {
     `<span class="k"><i class="dot" style="background:${c}"></i>${esc(k)}</span>`).join("")}<button class="info" data-info="lens" aria-label="What the colours mean">i</button>`;
 }
 
-function renderSites() {
-  if (!map) return;
-  if (lens === "risk") return renderRiskSites();
-  const B = D.buses, b = map.getBounds(), cfg = LENS[lens], m = B[cfg.metric]; const cand = [];
-  for (let i = 0; i < B.n; i++) {
-    const lon = B.lon[i], lat = B.lat[i];
-    if (lon < b.getWest() || lon > b.getEast() || lat < b.getSouth() || lat > b.getNorth()) continue;
-    if ((B.kv[i] || 0) < Math.max(115, +$("#minkv").value) || !B.mod[i] || B.type[i] !== 0) continue;
-    if (lens === "queue" && !B.q[i]) continue;
-    if (lens === "storage" && !B.sto[i]) continue;
-    if (m[i] == null) continue;
-    cand.push(i);
-  }
-  cand.sort((a, c) => m[c] - m[a]);
-  $("#sitesTitle").textContent = cfg.title;
-  const top = cand.slice(0, 8);
-  $("#sites").innerHTML = top.length ? top.map((i) => {
-    const color = lens === "storage" ? "--store" : cfg.legend[lens === "gen" ? B.sig[i] : lens === "load" ? B.lsig[i] : qcat(i)][0];
-    const val = lens === "queue" ? `${fmt(m[i], 1)}×` : lens === "storage" ? fmt(m[i], 1) : `${mw(m[i])} MW`;
-    return `<button class="site" data-bus="${i}"><i class="dot" style="background:var(${color})"></i><span>${esc(B.name[i])} <small>${esc(B.kvl[i])} kV · ${esc(B.st[i] || "")}</small></span><span class="num">${val}</span></button>`;
-  }).join("") : `<p class="empty">No modeled substations match in this view. Zoom out or lower the voltage filter.</p>`;
-}
-
-function renderRiskSites() {
-  const B = D.buses, b = map.getBounds(), col = gradeColors(), cand = [];
-  for (let i = 0; i < B.n; i++) {
-    const lon = B.lon[i], lat = B.lat[i];
-    if (lon < b.getWest() || lon > b.getEast() || lat < b.getSouth() || lat > b.getNorth()) continue;
-    if ((B.kv[i] || 0) < Math.max(115, +$("#minkv").value) || B.type[i] !== 0 || !(D.rk.grade[i] < 5)) continue;
-    cand.push(i);
-  }
-  cand.sort((a, c) => D.rk.risk[a] - D.rk.risk[c]);
-  $("#sitesTitle").textContent = LENS.risk.title;
-  const top = cand.slice(0, 8);
-  $("#sites").innerHTML = top.length ? top.map((i) => {
-    const r = riskOf(i);
-    return `<button class="site" data-bus="${i}"><i class="dot" style="background:${col[r.grade]}"></i><span>${esc(B.name[i])} <small>${esc(B.kvl[i])} kV · ${esc(B.st[i] || "")} · $${fmt(r.cost)}/kW · ${fmt(r.yrs, 1)} yrs · ${fmt(100 * r.fit)}% fit</small></span><span class="num">${GRADES[r.grade]} ${fmt(r.risk)}</span></button>`;
-  }).join("") : `<p class="empty">No modeled substations match in this view. Zoom out or lower the voltage filter.</p>`;
-}
-
 function updateRisk() {
   computeRisk();
   map.getSource("buses").setData(busFC());
-  restyle(); renderKey(); renderSites();
+  restyle(); renderKey(); if (step === 2) renderSiteList();
   if (selected?.kind === "bus") showBus(selected.i);
 }
 
@@ -913,18 +894,22 @@ const binIdx = (v, bins) => { const k = bins.findIndex((b) => v <= b); return k 
 const quant = (a, q) => { const s = [...a].sort((x, y) => x - y), p = (s.length - 1) * q, lo = Math.floor(p); return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (p - lo); };
 const pctTxt = (p) => `${fmt(100 * p)}%`;
 
+// the locations the developer compares (step 2): { bus, from (place typed or clicked), km to the substation }
+const SITES = [], MAX_SITES = 5;
+let pins = [];
+
 function goStep(n) {
-  if (n === 3 && SC.bus == null) n = 2;
+  if (n === 3 && !SITES.length) n = 2;
   step = n;
   document.querySelectorAll(".step").forEach((p) => { p.hidden = +p.dataset.pane !== n; });
   document.querySelectorAll("#steps button").forEach((b) => {
     const k = +b.dataset.step;
     b.setAttribute("aria-current", k === n ? "step" : "false");
-    b.classList.toggle("done", k !== n && (k === 1 ? n > 1 : k === 2 ? SC.bus != null : false));
-    b.disabled = k === 3 && SC.bus == null;
+    b.classList.toggle("done", k !== n && (k === 1 ? n > 1 : k === 2 ? SITES.length > 0 : false));
+    b.disabled = k === 3 && !SITES.length;
   });
-  if (n === 2) { renderSel(); renderSites(); }
-  if (n === 3) renderScore();
+  if (n === 2) renderSiteList();
+  if (n === 3) renderCompare();
   $("#railBody").scrollTop = 0;
 }
 
@@ -960,25 +945,99 @@ function renderProjectForm() {
   });
 }
 
-// step 2: the location
-function pickBus(i, fly = false) {
-  if (fly) flyToBus(i);
-  if (!D.risk.net[i]) { SC.pending = i; renderSel(); if (step !== 2) goStep(2); return; }   // not modelled: cannot be scored
-  SC.bus = i; SC.pending = null; markSel(i);
-  if (!$("#insp").hidden) showBus(i);
-  if (step === 3) goStep(3); else goStep(2);
-}
-function renderSel() {
-  const B = D.buses, i = SC.pending ?? SC.bus, el = $("#selCard");
-  if (i == null) { el.innerHTML = ""; return; }
-  if (!D.risk.net[i]) {
-    el.innerHTML = `<p class="note"><b>${esc(B.name[i])}</b> is not in the power-flow model. Pick a nearby substation.</p>`; return;
+// step 2: locations. A place (typed or clicked) connects at the nearest modelled substation of 100 kV or more.
+function nearestBus(lat, lon) {
+  const B = D.buses, R = D.risk, cos = Math.cos(lat * Math.PI / 180);
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < B.n; i++) {
+    if (!R.net[i] || (B.kv[i] || 0) < 100) continue;
+    const d = Math.hypot((B.lat[i] - lat) * 111, (B.lon[i] - lon) * 111 * cos) + (B.type[i] === 0 ? 0 : 10);   // prefer named substations
+    if (d < bd) { bd = d; best = i; }
   }
-  const r = riskOf(i), col = gradeColors()[r.grade];
-  el.innerHTML = `<div class="selcard" style="--c:${col}"><span class="grade" style="--c:${col}">${GRADES[r.grade]}</span>
-      <div><b>${esc(B.name[i])}</b><small>${esc(B.kvl[i])} kV · ${esc([B.cty[i], B.st[i]].filter(Boolean).join(", "))}</small>
-      <small class="num">$${fmt(r.cost)}/kW · ${fmt(r.yrs, 1)} yrs · ${fmt(100 * r.fit)}% fit</small></div></div>
-    <div class="btn-row"><button class="linkbtn" data-details="${i}">Details</button><button class="cta" data-goto="3">Score this site →</button></div>`;
+  return best < 0 ? null : { i: best, km: Math.hypot((B.lat[best] - lat) * 111, (B.lon[best] - lon) * 111 * cos) };
+}
+function addSite(i, from = null, km = 0) {
+  const B = D.buses;
+  if (!D.risk.net[i]) {   // not in the power-flow model: use the nearest substation that is
+    const n = nearestBus(B.lat[i], B.lon[i]); if (!n) return;
+    from = from || B.name[i]; km = n.km; i = n.i;
+  }
+  D.siteMsg = "";
+  if (!SITES.some((s) => s.bus === i)) {
+    if (SITES.length >= MAX_SITES) { D.siteMsg = `Up to ${MAX_SITES} locations: remove one to add another.`; goStep(2); return; }
+    SITES.push({ bus: i, from, km });
+  }
+  SC.bus = i;
+  drawPins(); markSel(i);
+  map.flyTo({ center: [B.lon[i], B.lat[i]], zoom: Math.max(map.getZoom(), 8), duration: 600 });
+  if (!$("#insp").hidden) showBus(i);
+  goStep(step === 3 ? 3 : 2);
+}
+function removeSite(k) {
+  const [s] = SITES.splice(k, 1);
+  if (s.bus === SC.bus) SC.bus = SITES.length ? SITES[0].bus : null;
+  D.siteMsg = ""; drawPins(); markSel(); goStep(SITES.length ? step : Math.min(step, 2));
+}
+function drawPins() {
+  pins.forEach((m) => m.remove());
+  const B = D.buses;
+  pins = SITES.map((s, k) => {
+    const el = Object.assign(document.createElement("button"), { className: `mpin${s.bus === SC.bus ? " on" : ""}`, textContent: String(k + 1) });
+    el.setAttribute("aria-label", `Site ${k + 1}: ${B.name[s.bus]}`);
+    // a pin selects its site; keep the event from the map, where a click would add a new location
+    for (const ev of ["mousedown", "mouseup", "touchstart", "touchend", "dblclick"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    el.addEventListener("click", (e) => { e.stopPropagation(); selectSite(k); });
+    return new maplibregl.Marker({ element: el }).setLngLat([B.lon[s.bus], B.lat[s.bus]]).addTo(map);
+  });
+}
+function siteName(s) {
+  const n = D.buses.name[s.bus];
+  return /^unnamed/i.test(n) && s.from && s.from !== "your point" ? `Substation near ${s.from}` : n;
+}
+function siteLine(s) {
+  const B = D.buses, R = D.risk;
+  return `${esc(B.kvl[s.bus])} kV · ${esc(R.regions[R.rg[s.bus]])}${s.from ? ` · ${fmt(s.km)} km from ${esc(s.from)}` : ""}`;
+}
+function renderSiteList() {
+  const B = D.buses, el = $("#siteList");
+  el.innerHTML = (SITES.length ? `<ol class="sitelist">${SITES.map((s, k) => {
+    const r = scoreCalc(s.bus, false);
+    return `<li class="${s.bus === SC.bus ? "on" : ""}"><button class="pick" data-site="${k}"><span class="pin-n">${k + 1}</span>
+      <span class="nm"><b>${esc(siteName(s))}</b><small>${siteLine(s)}</small></span>
+      <span class="pc num" style="color:var(${bandOf(r.P)})">${pctTxt(r.P)}</span></button>
+      <button class="rm" data-rm="${k}" aria-label="Remove ${esc(B.name[s.bus])}">×</button></li>`;
+  }).join("")}</ol>` : "") + (D.siteMsg ? `<p class="note">${esc(D.siteMsg)}</p>` : "") +
+    (SITES.length ? `<button class="cta" data-goto="3">${SITES.length > 1 ? `Compare ${SITES.length} sites →` : "Score this site →"}</button>` : "");
+}
+const bandOf = (p) => p >= 0.4 ? "--good" : p >= 0.2 ? "--warn" : "--bad";
+function selectSite(k) {
+  const s = SITES[k]; if (!s) return;
+  SC.bus = s.bus; drawPins(); markSel(s.bus);
+  map.flyTo({ center: [D.buses.lon[s.bus], D.buses.lat[s.bus]], zoom: Math.max(map.getZoom(), 8), duration: 600 });
+  if (step === 3) renderCompare(); else renderSiteList();
+}
+async function loadPlaces() {
+  if (D.places) return;
+  try { D.places = await fetch("data/places.json").then((r) => { if (!r.ok) throw new Error("places"); return r.json(); }); }
+  catch (err) { D.places = { n: [], s: [], k: [], la: [], lo: [] }; }
+}
+function searchHits(text) {
+  // "Austin" or "Austin, TX": towns (largest first), then counties, then substations by name
+  const B = D.buses, P = D.places, [term, st] = text.toLowerCase().split(",").map((x) => x.trim()), out = [];
+  const stU = st ? st.toUpperCase() : null;
+  for (let k = 0; k < P.n.length && out.length < 5; k++) {
+    if ((!stU || P.s[k] === stU) && P.n[k].toLowerCase().startsWith(term)) out.push({ label: `${P.n[k]}, ${P.s[k]}`, sub: P.k[k] ? "county" : "town", lat: P.la[k], lon: P.lo[k] });
+  }
+  D.named.filter((i) => (!stU || B.st[i] === stU) && (B.name[i].toLowerCase().includes(term) || (B.osm[i] || "").toLowerCase().includes(term)))
+    .sort((a, c) => (B.kv[c] || 0) - (B.kv[a] || 0)).slice(0, 8 - out.length)
+    .forEach((i) => out.push({ label: B.name[i], sub: `substation · ${B.kvl[i]} kV · ${B.st[i] || ""}`, bus: i }));
+  return out;
+}
+function pickHit(h) {
+  $("#results").hidden = true; $("#q").value = "";
+  if (h.bus != null) return addSite(h.bus);
+  const n = nearestBus(h.lat, h.lon);
+  if (n) addSite(n.i, h.label, n.km);
 }
 
 // ---- similarity matching (same distance as pipeline/similarity.py; keep the two in sync) ----
@@ -1032,7 +1091,7 @@ function simRank(F, pool, w, p0, kn = D.score.knn.k) {
 }
 const DRIVER_K = 100;   // driver effects use the 100 nearest: with 25, a small input change swaps neighbours and adds noise
 
-function scoreCalc(i) {
+function scoreCalc(i, withDrivers = true) {
   const S = D.score, K = S.knn, C = D.comps, B = D.buses, st = STAGES.indexOf(SC.stage), q = simQuery(i), F = simDists(q), w = K.weights;
   if (!D.poolAll) { D.poolAll = C.y.map((_, k) => k); D.poolIA = D.poolAll.filter((k) => C.ia[k]); }
   // before an agreement: match against all past requests; after one: only those that signed one; late study: midpoint
@@ -1040,7 +1099,7 @@ function scoreCalc(i) {
     const a = st <= 2 ? simRank(Fx, D.poolAll, wt, K.p0, kn) : null, b = st >= 2 ? simRank(Fx, D.poolIA, wt, K.p0_ia, kn) : null;
     return { P: st <= 1 ? a.P : st === 2 ? sigm((logit(a.P) + logit(b.P)) / 2) : b.P, nb: st <= 1 ? a : b };
   };
-  const base = run(F, w), T = K.typical, ref = run(F, w, DRIVER_K).P;
+  const base = run(F, w), T = K.typical, ref = withDrivers ? run(F, w, DRIVER_K).P : 0;
   // each input's effect: numbers against a typical past project, region / technology / location against leaving them out
   const vs = (patch) => run(simDists({ ...q, ...patch }), w, DRIVER_K).P;
   const eff = [
@@ -1051,7 +1110,7 @@ function scoreCalc(i) {
     ["kv", `${fmt(B.kv[i])} kV`, () => vs({ lkv: Math.log(T.kv) })],
     ["cost", `$${fmt(SC.cost)}/kW`, () => vs({ lcost: Math.log(T.cost + 5) })],
   ].filter(([f]) => w[f] && (f !== "cost" || q.costMatched));
-  const terms = st === 4 ? [] : eff.map(([f, lv, alt]) => ({ k: SIM_LABEL[f], lv, pp: ref - alt() }));
+  const terms = st === 4 || !withDrivers ? [] : eff.map(([f, lv, alt]) => ({ k: SIM_LABEL[f], lv, pp: ref - alt() }));
   const Psim = st === 4 ? S.p_construction : base.P;
   // inputs past projects do not record: odds adjustments (permits from EIA-860M; opposition and offtake assumed)
   const adj = st === 4 ? [] : [
@@ -1086,18 +1145,40 @@ function timeCalc(r) {
   return { q25: quant(rem, 0.25), q50: quant(rem, 0.5), q75: quant(rem, 0.75), pBy: r.P * rem.filter((d) => d <= left).length / rem.length };
 }
 
-function renderScore() {
-  const out = $("#scoreOut"), B = D.buses, R = D.risk, S = D.score, C = D.comps, i = SC.bus;
-  if (i == null) { out.innerHTML = ""; return; }
-  const reg = R.regions[R.rg[i]], K = S.knn;
-  const r = scoreCalc(i), t = timeCalc(r);
+function costFor(i, r) {
   // network cost: the developer's study; else what the most similar studied projects in this region were assigned
+  const R = D.risk, C = D.comps, reg = R.regions[R.rg[i]];
   const est = riskOf(i, sizeIdx()), [q25, q75] = R.meta.residual_iqr;
   const cn = SC.cost != null ? [] : nearest(r, (k) => C.cost[k] != null && C.rg[k] === r.q.rg, 25).map((k) => C.cost[k]);
-  const net = SC.cost ?? (cn.length >= 5 ? quant(cn, 0.5) : est.net);
-  const costR = SC.cost != null ? "your study" : cn.length >= 5 ? `similar projects' studies · $${fmt(quant(cn, 0.25))}–${fmt(quant(cn, 0.75))}`
-    : reg === "ERCOT" ? "utility-funded in ERCOT" : `atlas estimate · $${fmt(est.net * q25)}–${fmt(est.net * q75)}`;
-  const band = r.P >= 0.4 ? "--good" : r.P >= 0.2 ? "--warn" : "--bad";
+  return { net: SC.cost ?? (cn.length >= 5 ? quant(cn, 0.5) : est.net),
+    note: SC.cost != null ? "your study" : cn.length >= 5 ? `similar projects' studies · $${fmt(quant(cn, 0.25))}–${fmt(quant(cn, 0.75))}`
+      : reg === "ERCOT" ? "utility-funded in ERCOT" : `atlas estimate · $${fmt(est.net * q25)}–${fmt(est.net * q75)}` };
+}
+
+// step 3: every site side by side, then the full result for the selected one
+function renderCompare() {
+  const out = $("#scoreOut"), B = D.buses;
+  if (!SITES.length) { out.innerHTML = ""; return; }
+  if (!SITES.some((s) => s.bus === SC.bus)) SC.bus = SITES[0].bus;
+  const techName = TECHS.find((x) => x[0] === SC.tech)[1];
+  const rows = SITES.map((s, k) => { const r = scoreCalc(s.bus, false); return { k, s, r, t: timeCalc(r), c: costFor(s.bus, r) }; });
+  const best = Math.max(...rows.map((x) => x.r.P));
+  out.innerHTML = `
+    <div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="score" aria-label="How the score is built">i</button></span>
+      <small>${esc(techName)} · ${fmt(SC.mw)} MW · ${esc(SC.stage)}${SC.cost != null ? ` · study $${fmt(SC.cost)}/kW` : ""}</small>
+      <small class="print-only">Interconnection Headroom Atlas · ${NOW.toISOString().slice(0, 10)}</small></div>
+    ${rows.length > 1 ? `<table class="cmp"><thead><tr><th>Site</th><th>Chance</th><th>By ${esc(SC.target)}</th><th>$/kW</th></tr></thead><tbody>${rows.map((x) => `
+      <tr data-site="${x.k}" class="${x.s.bus === SC.bus ? "on" : ""}"><td><span class="pin-n">${x.k + 1}</span><span class="nm"><b>${esc(siteName(x.s))}</b><small>${esc(B.kvl[x.s.bus])} kV · ${esc(D.risk.regions[D.risk.rg[x.s.bus]])}</small></span></td>
+        <td class="num"><b style="color:var(${bandOf(x.r.P)})">${pctTxt(x.r.P)}</b>${x.r.P === best ? " ★" : ""}</td>
+        <td class="num">${x.t ? pctTxt(x.t.pBy) : "–"}</td><td class="num">$${fmt(x.c.net)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${detailHtml(SC.bus, rows.length > 1 ? rows.find((x) => x.s.bus === SC.bus) : null)}`;
+  $("#sPrint").onclick = () => print();
+}
+
+function detailHtml(i, row) {
+  const B = D.buses, R = D.risk, S = D.score, C = D.comps, K = S.knn, reg = R.regions[R.rg[i]];
+  const r = scoreCalc(i), t = timeCalc(r), { net, note: costR } = costFor(i, r);
+  const band = bandOf(r.P);
   const yr = (q) => Math.floor(NOW_F + q);
   const drv = r.terms.filter((x) => Math.abs(x.pp) >= 0.005).sort((a, b) => Math.abs(b.pp) - Math.abs(a.pp));
   const mx = Math.max(0.05, ...drv.map((x) => Math.abs(x.pp)));
@@ -1107,11 +1188,9 @@ function renderScore() {
   const OUT = [`<b style="color:var(--bad)">Withdrawn</b>`, `<b style="color:var(--good)">Built</b>`, `<b>Still in queue</b>`];
   const match = (j) => Math.max(0, Math.round(100 * (1 - r.nb.dist[j] / Math.max(r.wsum, 1e-6) / 2)));
   const adjPts = r.terms.filter((x) => x.v != null).reduce((s, x) => s + x.pp, 0);
-  const techName = TECHS.find((x) => x[0] === SC.tech)[1];
-  out.innerHTML = `
-    <div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="score" aria-label="How the score is built">i</button></span>
-      <small>${esc(techName)} · ${fmt(SC.mw)} MW · ${esc(SC.stage)} · ${esc(B.name[i])} ${esc(B.kvl[i])} kV, ${esc(reg)}</small>
-      <small class="print-only">Interconnection Headroom Atlas · ${NOW.toISOString().slice(0, 10)}</small></div>
+  const site = SITES.find((s) => s.bus === i);
+  return `
+    <div class="site-head"><span class="pin-n">${row ? row.k + 1 : 1}</span><span class="nm"><b>${esc(site ? siteName(site) : B.name[i])}</b><small>${site ? siteLine(site) : `${esc(B.kvl[i])} kV · ${esc(reg)}`}</small></span></div>
     <div class="sc-top" style="--c:var(${band})"><div class="sc-p">${fmt(100 * r.P)}<small>%</small></div>
       <div><div class="lab">chance to reach operation</div>
         <div class="exp">${r.st === 4 ? `Under construction: ${pctTxt(S.p_construction)} *` : `Similar past projects: ${pctTxt(r.Psim)}${Math.abs(adjPts) >= 0.005 ? ` · your answers ${adjPts >= 0 ? "+" : "−"}${fmt(100 * Math.abs(adjPts))} pts` : ""}`}</div>
@@ -1134,7 +1213,6 @@ function renderScore() {
       ...SEGS.map(([k, lab]) => [lab, SC[k]])].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>
     <p class="note print-only">${scoreBasis()}</p>
     <div class="btn-row no-print"><button class="linkbtn" data-details="${i}">Substation details</button><button class="cta" id="sPrint">Export PDF</button></div>`;
-  $("#sPrint").onclick = () => print();
 }
 function scoreBasis() {
   const K = D.score.knn, v = K.validation;
@@ -1155,7 +1233,7 @@ const INFO = {
   lens: () => `<p>${LENS_INTRO[lens]()}</p><ul>${lens === "risk"
     ? "<li><b>A</b> risk index under 25 (lowest)</li><li><b>B</b> 25–40</li><li><b>C</b> 40–55</li><li><b>D</b> 55–70</li><li><b>E</b> 70 or more (highest)</li>"
     : LENS[lens].legend.filter((l) => l[2]).map(([, k, d]) => `<li><b>${esc(k)}</b>: ${esc(d)}</li>`).join("")}</ul>`,
-  sites: () => `<p>Named substations of at least 115 kV in the current view, ${lens === "risk" ? `lowest risk index first, for a ${fmt(D.risk.sizes[sizeIdx()])} MW project` : esc(LENS[lens].note)}.</p>`,
+  location: `<p>Type a town, county or substation, or click anywhere on the map. A place connects at the nearest modelled substation of 100 kV or more; its distance is shown.</p><p>Add up to ${MAX_SITES} locations to compare them for the same project.</p>`,
   disclaimer: "<p>Screening estimate from public data, not a utility interconnection study. Ratings, topology and dispatch are approximated; see Method &amp; sources.</p>",
   headroomGen: "<p>MW of new generation that can connect before a line carrying ≥20% of it reaches 85% of its rating, after the active queue ahead is added (each request weighted by its odds of being built). Worst of summer peak and light-load scenarios.</p>",
   headroomLoad: "<p>MW of new load that can be served at summer peak before a line reaches 85% of its rating, after the active queue is added (each request weighted by its odds of being built).</p>",
@@ -1202,7 +1280,7 @@ function showInfo(b) {
 // ---------------- wiring ----------------
 function setLens(l) {
   lens = l; document.querySelectorAll(".lens button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lens === l)));
-  restyle(); renderKey(); renderSites();
+  restyle(); renderKey(); if (step === 2) renderSiteList();
   if (selected?.kind === "bus") showBus(selected.i);
 }
 
@@ -1215,8 +1293,8 @@ function wire() {
   $("#L-plants").onchange = (e) => vis("plants", e.target.checked);
   $("#L-ba").onchange = (e) => vis("ba", e.target.checked);
   $("#L-blm").onchange = (e) => vis("blm", e.target.checked);
-  $("#L-named").onchange = () => { map.setFilter("buses", minKvFilter()); renderSites(); };
-  $("#minkv").onchange = () => { map.setFilter("buses", minKvFilter()); renderSites(); };
+  $("#L-named").onchange = () => map.setFilter("buses", minKvFilter());
+  $("#minkv").onchange = () => map.setFilter("buses", minKvFilter());
   $("#linecolor").onchange = restyle;
   $("#zin").onclick = () => map.zoomIn(); $("#zout").onclick = () => map.zoomOut();
   $("#openMethod").onclick = () => $("#method").showModal();
@@ -1236,21 +1314,27 @@ function wire() {
     const cl = e.target.closest("[data-claim]");
     if (cl) { hideInfo(); document.querySelectorAll("dialog[open]").forEach((d) => d.close()); location.hash = cl.dataset.claim; openClaimFromHash(); return; }
     const st = e.target.closest("[data-step], [data-goto]"); if (st) { goStep(+(st.dataset.step || st.dataset.goto)); return; }
-    const sc = e.target.closest("[data-score]"); if (sc) { pickBus(+sc.dataset.score); goStep(3); if (innerWidth <= 760) closeInspector(); return; }
+    const sc = e.target.closest("[data-score]"); if (sc) { addSite(+sc.dataset.score); goStep(3); if (innerWidth <= 760) closeInspector(); return; }
     const dt = e.target.closest("[data-details]"); if (dt) { flyToBus(+dt.dataset.details); showBus(+dt.dataset.details); return; }
-    const s = e.target.closest("[data-bus]"); if (s) { pickBus(+s.dataset.bus, true); $("#results").hidden = true; $("#q").value = ""; return; }
+    const rm = e.target.closest("[data-rm]"); if (rm) { removeSite(+rm.dataset.rm); return; }
+    const si = e.target.closest("[data-site]"); if (si) { selectSite(+si.dataset.site); return; }
+    const hit = e.target.closest("[data-hit]"); if (hit) { pickHit(D.hits[+hit.dataset.hit]); return; }
     const c = e.target.closest("[data-line]"); if (c) { highlightLine(+c.dataset.line, true); }
   });
-  // search
-  const B = D.buses; const named = []; for (let i = 0; i < B.n; i++) if (B.type[i] === 0 || B.osm[i]) named.push(i);
-  $("#q").oninput = (e) => {
-    const t = e.target.value.trim().toLowerCase(); const ul = $("#results");
-    if (t.length < 2) { ul.hidden = true; return; }
-    const hits = named.filter((i) => B.name[i].toLowerCase().includes(t) || (B.osm[i] || "").toLowerCase().includes(t))
-      .sort((a, c) => (B.kv[c] || 0) - (B.kv[a] || 0)).slice(0, 12);
-    ul.innerHTML = hits.length ? hits.map((i) => `<li><button data-bus="${i}"><span>${esc(B.name[i])}</span><small>${esc(B.kvl[i])} kV · ${esc(B.st[i] || "")}</small></button></li>`).join("") : `<li><p class="empty" style="padding:6px 8px">No substation named “${esc(t)}”.</p></li>`;
+  // search: towns and counties (Census gazetteer, loaded on first use) and substations; Enter takes the first match
+  const B = D.buses;
+  D.named = []; for (let i = 0; i < B.n; i++) if (B.type[i] === 0 || B.osm[i]) D.named.push(i);
+  const showHits = async () => {
+    const t = $("#q").value.trim(), ul = $("#results");
+    if (t.length < 2) { ul.hidden = true; D.hits = []; return; }
+    await loadPlaces();
+    D.hits = searchHits(t);
+    ul.innerHTML = D.hits.length ? D.hits.map((h, k) => `<li><button data-hit="${k}"><span>${esc(h.label)}</span><small>${esc(h.sub)}</small></button></li>`).join("")
+      : `<li><p class="empty" style="padding:6px 8px">No town, county or substation “${esc(t)}”.</p></li>`;
     ul.hidden = false;
   };
+  $("#q").oninput = showHits;
+  $("#q").onkeydown = async (e) => { if (e.key === "Enter") { e.preventDefault(); await showHits(); if (D.hits[0]) pickHit(D.hits[0]); } };
   // map interaction
   const tip = $("#tip");
   map.on("mousemove", (e) => {
@@ -1272,13 +1356,12 @@ function wire() {
   map.on("click", (e) => {
     const box = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
     const fb = map.queryRenderedFeatures(box, { layers: ["buses"] });
-    if (fb.length) { pickBus(fb[0].properties.i); return; }
+    if (fb.length) { addSite(fb[0].properties.i); return; }
     const fq = map.getLayoutProperty("queue", "visibility") === "visible" ? map.queryRenderedFeatures(box, { layers: ["queue"] }) : [];
-    if (fq.length) { pickBus(fq[0].properties.i); return; }
-    const fl = map.queryRenderedFeatures(box, { layers: ["lines"] });
-    if (fl.length) { showLine(fl[0].properties.i); return; }
+    if (fq.length) { addSite(fq[0].properties.i); return; }
+    const n = nearestBus(e.lngLat.lat, e.lngLat.lng);
+    if (n) addSite(n.i, "your point", n.km);
   });
-  map.on("moveend", renderSites);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#insp").hidden) closeInspector(); });
   const mq = matchMedia("(prefers-color-scheme: dark)"); mq.addEventListener?.("change", restyle);
   new MutationObserver(restyle).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

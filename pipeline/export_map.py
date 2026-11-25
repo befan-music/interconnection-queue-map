@@ -4,7 +4,9 @@ Geometry is polyline-encoded (precision 1e-4 deg ~ 11 m) and attributes are stor
 which keeps the whole national dataset small enough to load in a browser.
 """
 import json
+import re
 import sys
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -98,7 +100,31 @@ def export_risk(buses):
     dump("risk.json", {"sizes": sizes, "regions": regions, "meta": meta, **out})
 
 
+PLACE_SUFFIX = re.compile(r"\s+(city and borough|(consolidated|metropolitan|unified) government \(balance\)|"
+                          r"\(balance\)|urban county|city|town|village|CDP|borough|municipality|township|plantation|"
+                          r"corporation)$")
+
+
+def export_places():
+    """places.json: every town (Census places) and county in the contiguous US with its coordinates, for the
+    map's location search. Sorted largest first so the page can show the likeliest match first."""
+    out = []
+    for kind, k in (("counties", 1), ("place", 0)):
+        z = zipfile.ZipFile(RAW / "census" / f"2024_Gaz_{kind}_national.zip")
+        d = pd.read_csv(z.open(z.namelist()[0]), sep="\t", dtype=str)
+        d.columns = [c.strip() for c in d.columns]
+        d = d[~d.USPS.isin(["AK", "HI", "PR"])]
+        name = d.NAME.str.strip() if k else d.NAME.str.strip().str.replace(PLACE_SUFFIX, "", regex=True)
+        out.append(pd.DataFrame({"n": name, "s": d.USPS, "k": k, "a": pd.to_numeric(d.ALAND, errors="coerce"),
+                                 "la": pd.to_numeric(d.INTPTLAT, errors="coerce").round(3),
+                                 "lo": pd.to_numeric(d.INTPTLONG.str.strip(), errors="coerce").round(3)}))
+    p = pd.concat(out).dropna(subset=["la", "lo"]).sort_values(["k", "a"], ascending=[True, False])
+    dump("places.json", {"n": col(p.n), "s": col(p.s), "k": col(p.k), "la": col(p.la, 3), "lo": col(p.lo, 3)})
+
+
 def main():
+    if "places" in sys.argv:   # python -I pipeline/export_map.py places   (only the place list)
+        return export_places()
     buses = gpd.read_parquet(PROCESSED / "buses.parquet")
     lines = gpd.read_parquet(PROCESSED / "lines.parquet")
     queue = pd.read_parquet(PROCESSED / "queue.parquet")
@@ -209,6 +235,7 @@ def main():
         "sources": sorted(sources.values(), key=lambda s: s["source"]),
     }
     dump("meta.json", meta)
+    export_places()
 
 
 if __name__ == "__main__":
