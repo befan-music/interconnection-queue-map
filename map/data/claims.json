@@ -2664,6 +2664,140 @@
     "README"
    ],
    "code": "https://github.com/befan-music/interconnection-queue-map/blob/main/pipeline/project_model.py"
+  },
+  {
+   "id": "C28",
+   "title": "Matching a new project to similar past projects",
+   "value": "AUC 0.76 \u00b7 4% \u2192 60% built",
+   "statement": "Each of 18,099 past requests that were built or withdrawn (filed 2000\u20132019) was scored from its 100 most similar other past requests, leaving out its own filing cluster. The tenth scored lowest was 4% built and the tenth scored highest 60% (AUC 0.76; the logistic model of C24 reaches 0.67 on the same history). The atlas scores a new project the same way.",
+   "kind": "Calculation",
+   "sources": [
+    {
+     "name": "LBNL Queued Up (2026 ed.)",
+     "file": "data/raw/queues/lbnl_queued_up_thru2025.xlsx",
+     "detail": "sheet '03. Complete Queue Data', columns q_year, q_status, ia_date, type_clean, mw_1-3, region, fips_code, poi_name, q_date",
+     "url": "https://emp.lbl.gov/sites/default/files/2026-05/LBNL_Ix_Queue_Data_File_thru2025.xlsx",
+     "retrieved": "2026-10-22"
+    },
+    {
+     "name": "NREL siting ordinances (OpenEI)",
+     "file": "data/raw/ordinances/solar_ordinances_2025.xlsx",
+     "detail": "sheet County-Level",
+     "url": "https://data.openei.org/files/8602/Solar Ordinances 2025.xlsx",
+     "retrieved": "2026-11-24"
+    },
+    {
+     "name": "NREL siting ordinances (OpenEI)",
+     "file": "data/raw/ordinances/wind_ordinances_2025.xlsx",
+     "detail": "sheet County-Level",
+     "url": "https://data.openei.org/files/8519/Wind Ordinances 2025 (1).xlsx",
+     "retrieved": "2026-11-24"
+    },
+    {
+     "name": "LBNL interconnection costs (MISO)",
+     "file": "data/raw/costs/miso_costs_2021_clean_data.xlsx",
+     "detail": "network cost per kW, joined by region + queue ID",
+     "url": "https://eta-publications.lbl.gov/sites/default/files/miso_costs_2021_clean_data.xlsx",
+     "retrieved": "2026-11-12"
+    },
+    {
+     "name": "LBNL interconnection costs (PJM)",
+     "file": "data/raw/costs/pjm_costs_2022_clean_data.xlsx",
+     "detail": "network cost per kW, joined by region + queue ID",
+     "url": "https://eta-publications.lbl.gov/sites/default/files/pjm_costs_2022_clean_data.xlsx",
+     "retrieved": "2026-11-12"
+    },
+    {
+     "name": "LBNL interconnection costs (SPP)",
+     "file": "data/raw/costs/spp_costs_2023_clean_data.xlsx",
+     "detail": "network cost per kW, joined by region + queue ID",
+     "url": "https://eta-publications.lbl.gov/sites/default/files/spp_costs_2023_clean_data.xlsx",
+     "retrieved": "2026-11-12"
+    },
+    {
+     "name": "LBNL interconnection costs (NYISO)",
+     "file": "data/raw/costs/nyiso_2022_final_data_cleaned_publication_vfinal.xlsx",
+     "detail": "network cost per kW, joined by region + queue ID",
+     "url": "https://eta-publications.lbl.gov/sites/default/files/nyiso_2022_final_data_cleaned_publication_vfinal.xlsx",
+     "retrieved": "2026-11-12"
+    },
+    {
+     "name": "LBNL interconnection costs (ISO-NE)",
+     "file": "data/raw/costs/isone_interconnection_cost_data_publication_vfinal.xlsx",
+     "detail": "network cost per kW, joined by region + queue ID",
+     "url": "https://eta-publications.lbl.gov/sites/default/files/isone_interconnection_cost_data_publication_vfinal.xlsx",
+     "retrieved": "2026-11-12"
+    }
+   ],
+   "method": [
+    "Database: all 19,761 requests filed 2000\u20132019. Outcome = 1 built, 0 withdrawn; the 1,662 still in a queue count with their region \u00d7 stage odds (C17), so recent cohorts, whose resolved part is mostly early withdrawals, are not biased towards failure. Attributes: region, technology, MW, POI voltage and location (located LBNL history), parallel filings, county ordinance (C24), interconnection agreement, and network cost from LBNL cost studies where one exists (2,768 requests).",
+    "Distance to each past project = \u03a3 weight \u00d7 per-input distance (table). The K nearest give P(built) = (sum of their outcomes + 3 \u00d7 base rate) / (K + 3).",
+    "Weights and K were tuned by random search (71 weight sets) and coordinate refinement, maximising AUC on 3,000 past projects each scored from all others except its own filing cluster (same county and technology within a year). K is the largest neighbour count within 0.01 AUC of the best (AUC by K: 25: 0.777, 50: 0.775, 75: 0.772, 100: 0.768), because with few neighbours one project's score jumps when an input changes slightly. Chosen: K = 100.",
+    "Out-of-time check: past projects filed 2015\u20132019 scored only from those filed by 2014: AUC 0.67, predicted 27% built vs 19% actual.",
+    "With a study cost: AUC 0.73 on the 2,768 requests that have one, vs 0.57 when cost is left out of the match.",
+    "After an interconnection agreement (matched only with past projects that signed one): AUC 0.85 on 6,632 requests.",
+    "Permits, local opposition and offtake are not recorded for past projects; the page applies them afterwards as odds adjustments (C26, C27). In regions with no cost studies on record (CAISO, ERCOT) the study cost is applied the same way, from the cost bands of C25, instead of being matched."
+   ],
+   "table": {
+    "columns": [
+     "Input",
+     "Distance",
+     "Weight"
+    ],
+    "rows": [
+     [
+      "region",
+      "0 same region, 1 other",
+      "0.375"
+     ],
+     [
+      "tech",
+      "0 same, 0.5 related (e.g. solar / solar+storage), 1 other",
+      "0.375"
+     ],
+     [
+      "size",
+      "1 per doubling of MW (max 2)",
+      "0.5"
+     ],
+     [
+      "kv",
+      "1 per doubling of POI voltage; 0.5 if unknown",
+      "1"
+     ],
+     [
+      "geo",
+      "km between POIs / 250; 1 if unknown",
+      "0.25"
+     ],
+     [
+      "year",
+      "years between filings / 10 (new = 2019)",
+      "1"
+     ],
+     [
+      "sib",
+      "parallel filings level (0, 1\u20132, 3+) difference / 2",
+      "0"
+     ],
+     [
+      "ord",
+      "county ordinance level difference / 2 (solar, wind)",
+      "0"
+     ],
+     [
+      "cost",
+      "|ln((a+5)/(b+5))| / ln 3 of study $/kW; 1 if no study on record",
+      "2"
+     ]
+    ]
+   },
+   "caveats": "Similarity is only as good as what the history records. Requests are matched to locations by POI name or county (C8), and the 2000\u20132019 outcomes reflect older queue rules. Validation can only use resolved requests, which for recent filings skew to early withdrawals, so mid-range scores look a few points high against them.",
+   "used_in": [
+    "Atlas: Score my project",
+    "README"
+   ],
+   "code": "https://github.com/befan-music/interconnection-queue-map/blob/main/pipeline/similarity.py"
   }
  ]
 }

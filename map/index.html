@@ -900,8 +900,7 @@ const STAGES = ["Not filed yet", "Early study", "Late study", "IA signed", "Cons
 const TECHS = [["Solar", "Solar"], ["Wind", "Wind"], ["Storage", "Storage"], ["Solar+Storage", "Solar + storage"], ["Gas", "Gas"], ["Offshore wind", "Offshore wind"], ["Other/hybrid", "Other"]];
 const SEGS = [["permits", "Permits", ["Not started", "Applied", "Approved"]],
   ["opposition", "Local opposition", ["None known", "Some concerns", "Organized / litigation"]],
-  ["offtake", "Offtake", ["None", "Negotiating", "Signed"]],
-  ["sib", "Same project filed elsewhere", ["0", "1–2", "3+"]]];
+  ["offtake", "Offtake", ["None", "Negotiating", "Signed"]]];
 const SIB_LEVEL = { "0": "none", "1–2": "1-2", "3+": "3+" };
 const ORD_NAME = ["none on record", "ordinance", "restrictive"];
 const NOW = new Date(), NOW_Y = NOW.getFullYear(), NOW_F = NOW_Y + NOW.getMonth() / 12;
@@ -982,63 +981,102 @@ function renderSel() {
     <div class="btn-row"><button class="linkbtn" data-details="${i}">Details</button><button class="cta" data-goto="3">Score this site →</button></div>`;
 }
 
-function scoreCalc(i, reg) {
-  const S = D.score, B = D.buses, st = STAGES.indexOf(SC.stage);
-  const sz = S.size_labels[binIdx(SC.mw, S.size_bins)], kv = S.kv_labels[binIdx(B.kv[i] || 0, S.kv_bins)];
-  const o = S.ordinance[`${B.st[i]}|${B.cty[i]}`] || [0, 0];
-  const ordCat = SC.tech === "Wind" ? o[1] : (SC.tech === "Solar" || SC.tech === "Solar+Storage") ? o[0] : null;
-  const ordLvl = ["none", "ordinance", "restrictive"][ordCat || 0];
-  const techName = TECHS.find((t) => t[0] === SC.tech)[1];
-  const pub = (m) => [["Region", reg, m.coef.region[reg]], ["Technology", techName, m.coef.tech[SC.tech]],
-    ["Size", `${fmt(SC.mw)} MW`, m.coef.size[sz]], ["POI voltage", `${fmt(B.kv[i])} kV`, m.coef.voltage[kv]],
-    ["Filed elsewhere", SC.sib, m.coef.siblings[SIB_LEVEL[SC.sib]]],
-    ...(ordCat == null ? [] : [["County ordinance", ORD_NAME[ordCat], m.coef.ordinance[ordLvl]]])];
-  let a, terms = [];
-  if (st === 4) a = Math.log(S.p_construction / (1 - S.p_construction));
-  else {
-    // before an agreement: application model; after: IA model; late study: midpoint in log-odds
-    const w = st <= 1 ? 0 : st === 2 ? 0.5 : 1, m0 = S.m0, m1 = S.m_ia;
-    a = (1 - w) * (m0.a + (m0.coef.era[S.now_era] || 0)) + w * (m1.a + (m1.coef.era[S.now_era] || 0));
-    const t1 = pub(m1);
-    terms = pub(m0).map((t, k) => ({ k: t[0], lv: t[1], v: (1 - w) * (t[2] || 0) + w * (t1[k][2] || 0) }));
-    if (SC.cost != null && st <= 2) terms.push({ k: "Study cost", lv: `$${fmt(SC.cost)}/kW`, v: S.cost.beta[binIdx(SC.cost, S.cost.bins)] });
-    terms.push({ k: "Permits", lv: SC.permits, v: S.permits[SC.permits].beta });
-    terms.push({ k: "Local opposition", lv: SC.opposition, v: Math.log(S.priors.opposition[SC.opposition]), assume: true });
-    terms.push({ k: "Offtake", lv: SC.offtake, v: Math.log(S.priors.offtake[SC.offtake]), assume: true });
+// ---- similarity matching (same distance as pipeline/similarity.py; keep the two in sync) ----
+// The project is compared with every past request that was built or withdrawn; the K most similar
+// give the share that reached operation.
+const SIM_LABEL = { region: "Region", tech: "Technology", size: "Size", kv: "POI voltage", geo: "Location", year: "Filing year",
+  sib: "Filed elsewhere", ord: "County ordinance", cost: "Study cost" };
+const SIB_NUM = { "0": 0, "1–2": 1, "3+": 2 };
+const logit = (p) => Math.log(p / (1 - p));
+
+const MIN_REGION_STUDIES = 50;
+function simQuery(i) {
+  const B = D.buses, C = D.comps, reg = D.risk.regions[D.risk.rg[i]], rg = C.regions.indexOf(reg);
+  const o = D.score.ordinance[`${B.st[i]}|${B.cty[i]}`] || [0, 0];
+  const ord = SC.tech === "Wind" ? o[1] : (SC.tech === "Solar" || SC.tech === "Solar+Storage") ? o[0] : -1;
+  // study cost is matched only where the region has cost studies on record (none in CAISO or ERCOT);
+  // otherwise every match would be pulled out of the region towards projects that have one
+  if (!D.costStudies) { D.costStudies = C.regions.map(() => 0); C.cost.forEach((v, k) => { if (v != null) D.costStudies[C.rg[k]]++; }); }
+  const costMatched = SC.cost != null && D.costStudies[rg] >= MIN_REGION_STUDIES;
+  return { reg, rg, t: C.techs.indexOf(SC.tech), lmw: Math.log(SC.mw), lkv: B.kv[i] ? Math.log(B.kv[i]) : NaN,
+    lat: B.lat[i], lon: B.lon[i], yr: Math.min(SC.qy, D.score.knn.year_cap), sib: SIB_NUM[SC.sib], ord, costMatched,
+    lcost: costMatched ? Math.log(SC.cost + 5) : NaN };
+}
+function simDists(q) {
+  // per-input distance from the project to every past project (0 same, ~1 clearly different, max 2)
+  const C = D.comps, K = D.score.knn, n = C.y.length, F = {}, LN2 = Math.log(2), LN3 = Math.log(3);
+  for (const f of K.feats) F[f] = new Float32Array(n);
+  const tn = C.techs.map((name, b) => b === q.t ? 0 : K.tech_near.some(([x, y]) => (C.techs[q.t] === x && name === y) || (C.techs[q.t] === y && name === x)) ? 0.5 : 1);
+  const cos = Math.cos(q.lat * Math.PI / 180);
+  for (let k = 0; k < n; k++) {
+    F.region[k] = C.rg[k] === q.rg ? 0 : 1;
+    F.tech[k] = tn[C.t[k]];
+    F.size[k] = Math.min(2, Math.abs(q.lmw - Math.log(C.mw[k])) / LN2);
+    F.kv[k] = C.kv[k] == null || Number.isNaN(q.lkv) ? K.missing.kv : Math.min(2, Math.abs(q.lkv - Math.log(C.kv[k])) / LN2);
+    F.geo[k] = C.lat[k] == null ? K.missing.geo : Math.min(2, Math.hypot((C.lat[k] - q.lat) * 111, (C.lon[k] - q.lon) * 111 * cos) / K.geo_km);
+    F.year[k] = Math.abs(q.yr - C.y[k]) / 10;
+    F.sib[k] = Math.abs(q.sib - C.sib[k]) / 2;
+    F.ord[k] = q.ord >= 0 && C.ord[k] >= 0 ? Math.abs(q.ord - C.ord[k]) / 2 : 0;
+    F.cost[k] = Number.isNaN(q.lcost) ? 0 : C.cost[k] == null ? K.missing.cost : Math.min(2, Math.abs(q.lcost - Math.log(C.cost[k] + 5)) / LN3);
   }
-  const L = a + terms.reduce((s, t) => s + t.v, 0), P = sigm(L);
-  terms.forEach((t) => { t.pp = P - sigm(L - t.v); });
-  return { P, terms, st, ordCat };
+  return F;
+}
+function simRank(F, pool, w, p0, kn = D.score.knn.k) {
+  // rank past projects by weighted distance; P = (outcomes of the kn nearest + M x base rate) / (kn + M),
+  // where a past project counts 1 if built, 0 if withdrawn, and its stage's odds if still active
+  const K = D.score.knn, C = D.comps, d = new Float32Array(pool.length), fs = K.feats.filter((f) => w[f]);
+  for (let j = 0; j < pool.length; j++) { let s = 0; const k = pool[j]; for (const f of fs) s += w[f] * F[f][k]; d[j] = s; }
+  const order = Array.from(pool.keys()).sort((a, b) => d[a] - d[b]);
+  let sum = 0; for (let j = 0; j < kn; j++) sum += C.o[pool[order[j]]];
+  return { P: (sum + K.m * p0) / (kn + K.m), ranked: order.map((j) => pool[j]), dist: order.map((j) => d[j]) };
+}
+const DRIVER_K = 100;   // driver effects use the 100 nearest: with 25, a small input change swaps neighbours and adds noise
+
+function scoreCalc(i) {
+  const S = D.score, K = S.knn, C = D.comps, B = D.buses, st = STAGES.indexOf(SC.stage), q = simQuery(i), F = simDists(q), w = K.weights;
+  if (!D.poolAll) { D.poolAll = C.y.map((_, k) => k); D.poolIA = D.poolAll.filter((k) => C.ia[k]); }
+  // before an agreement: match against all past requests; after one: only those that signed one; late study: midpoint
+  const run = (Fx, wt, kn) => {
+    const a = st <= 2 ? simRank(Fx, D.poolAll, wt, K.p0, kn) : null, b = st >= 2 ? simRank(Fx, D.poolIA, wt, K.p0_ia, kn) : null;
+    return { P: st <= 1 ? a.P : st === 2 ? sigm((logit(a.P) + logit(b.P)) / 2) : b.P, nb: st <= 1 ? a : b };
+  };
+  const base = run(F, w), T = K.typical, ref = run(F, w, DRIVER_K).P;
+  // each input's effect: numbers against a typical past project, region / technology / location against leaving them out
+  const vs = (patch) => run(simDists({ ...q, ...patch }), w, DRIVER_K).P;
+  const eff = [
+    ["region", q.reg, () => run(F, { ...w, region: 0 }, DRIVER_K).P],
+    ["tech", TECHS.find((t) => t[0] === SC.tech)[1], () => run(F, { ...w, tech: 0 }, DRIVER_K).P],
+    ["geo", [B.cty[i], B.st[i]].filter(Boolean).join(", "), () => run(F, { ...w, geo: 0 }, DRIVER_K).P],
+    ["size", `${fmt(SC.mw)} MW`, () => vs({ lmw: Math.log(T.mw) })],
+    ["kv", `${fmt(B.kv[i])} kV`, () => vs({ lkv: Math.log(T.kv) })],
+    ["cost", `$${fmt(SC.cost)}/kW`, () => vs({ lcost: Math.log(T.cost + 5) })],
+  ].filter(([f]) => w[f] && (f !== "cost" || q.costMatched));
+  const terms = st === 4 ? [] : eff.map(([f, lv, alt]) => ({ k: SIM_LABEL[f], lv, pp: ref - alt() }));
+  const Psim = st === 4 ? S.p_construction : base.P;
+  // inputs past projects do not record: odds adjustments (permits from EIA-860M; opposition and offtake assumed)
+  const adj = st === 4 ? [] : [
+    ...(SC.cost != null && !q.costMatched && st <= 2 ? [{ k: "Study cost", lv: `$${fmt(SC.cost)}/kW`, v: S.cost.beta[binIdx(SC.cost, S.cost.bins)] }] : []),
+    { k: "Permits", lv: SC.permits, v: S.permits[SC.permits].beta },
+    { k: "Local opposition", lv: SC.opposition, v: Math.log(S.priors.opposition[SC.opposition]), assume: true },
+    { k: "Offtake", lv: SC.offtake, v: Math.log(S.priors.offtake[SC.offtake]), assume: true }];
+  const L = logit(Psim) + adj.reduce((s, t) => s + t.v, 0), P = sigm(L);
+  adj.forEach((t) => { t.pp = P - sigm(L - t.v); });
+  const wsum = K.feats.reduce((s, f) => s + (w[f] && (f !== "cost" || q.costMatched) && (f !== "ord" || q.ord >= 0) ? w[f] : 0), 0);
+  return { P, Psim, terms: [...terms, ...adj], st, nb: base.nb, q, wsum };
 }
 
-function compsFor(i, reg) {
-  const C = D.comps, rg = C.regions.indexOf(reg), t = C.techs.indexOf(SC.tech);
-  const all = []; for (let k = 0; k < C.y.length; k++) if (C.t[k] === t) all.push(k);
-  const near = (k) => C.mw[k] >= SC.mw / 2 && C.mw[k] <= SC.mw * 2;
-  let pool = all.filter((k) => C.rg[k] === rg && near(k)), scope = `${reg} · similar size`;
-  if (pool.length < 25) { pool = all.filter(near); scope = "US · similar size"; }
-  if (pool.length < 25) { pool = all; scope = "US · any size"; }
-  const B = D.buses, lat = B.lat[i], lon = B.lon[i], cos = Math.cos(lat * Math.PI / 180);
-  const dist = (k) => C.lat[k] == null ? 400 : Math.hypot((C.lat[k] - lat) * 111, (C.lon[k] - lon) * 111 * cos);
-  const sim = (k) => Math.abs(Math.log(Math.max(C.mw[k], 1) / SC.mw)) + dist(k) / 150 + Math.abs(C.y[k] - 2017) / 15;
-  return { pool, scope, top: [...pool].sort((a, b) => sim(a) - sim(b)).slice(0, 6) };
-}
+// nearest past projects in rank order that satisfy ok()
+const nearest = (r, ok, n) => { const out = []; for (const k of r.nb.ranked) { if (ok(k)) { out.push(k); if (out.length >= n) break; } } return out; };
 
-function timeCalc(r, pool) {
-  // remaining years to operation from comparable built projects, conditioned on time already in the queue
+function timeCalc(r) {
+  // remaining years to operation from the most similar built projects, conditioned on time already in the queue
   const C = D.comps, S = D.score, st = r.st;
   const mult = SC.cost != null ? Object.values(S.cost_time_mult)[binIdx(SC.cost, S.cost_time_bins)] : 1;
-  const ok = (k) => C.b[k] && C.yr[k] != null, t = C.techs.indexOf(SC.tech);
-  let built = pool.filter(ok);   // too few built comparables: same technology nationally, then everything
-  if (built.length < 8) { built = []; for (let k = 0; k < C.y.length; k++) if (ok(k) && C.t[k] === t) built.push(k); }
-  if (built.length < 8) { built = []; for (let k = 0; k < C.y.length; k++) if (ok(k)) built.push(k); }
-  const dur = built.map((k) => C.yr[k] * mult);
+  const dur = nearest(r, (k) => C.s[k] === 1 && C.yr[k] != null, 30).map((k) => C.yr[k] * mult);
   let rem;
   if (st === 4) rem = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  else if (st === 3) {
-    rem = built.filter((k) => C.iac[k] != null).map((k) => C.iac[k] * mult);
-    if (rem.length < 8) { rem = []; for (let k = 0; k < C.y.length; k++) if (C.b[k] && C.iac[k] != null) rem.push(C.iac[k] * mult); }
-  } else {
+  else if (st === 3) rem = nearest(r, (k) => C.s[k] === 1 && C.iac[k] != null, 30).map((k) => C.iac[k] * mult);
+  else {
     const el = st === 0 ? 0 : Math.max(0, NOW_F - SC.qy - 0.5);
     rem = dur.filter((d) => d > el).map((d) => d - el);
     if (rem.length < 8) rem = dur.map((d) => Math.max(0.5, d - el));
@@ -1051,24 +1089,33 @@ function timeCalc(r, pool) {
 function renderScore() {
   const out = $("#scoreOut"), B = D.buses, R = D.risk, S = D.score, C = D.comps, i = SC.bus;
   if (i == null) { out.innerHTML = ""; return; }
-  const reg = R.regions[R.rg[i]];
-  const r = scoreCalc(i, reg), cp = compsFor(i, reg), t = timeCalc(r, cp.pool);
+  const reg = R.regions[R.rg[i]], K = S.knn;
+  const r = scoreCalc(i), t = timeCalc(r);
+  // network cost: the developer's study; else what the most similar studied projects in this region were assigned
   const est = riskOf(i, sizeIdx()), [q25, q75] = R.meta.residual_iqr;
-  const net = SC.cost ?? est.net;
-  const costR = SC.cost != null ? "your study" : reg === "ERCOT" ? "utility-funded in ERCOT" : `atlas estimate · $${fmt(est.net * q25)}–${fmt(est.net * q75)}`;
+  const cn = SC.cost != null ? [] : nearest(r, (k) => C.cost[k] != null && C.rg[k] === r.q.rg, 25).map((k) => C.cost[k]);
+  const net = SC.cost ?? (cn.length >= 5 ? quant(cn, 0.5) : est.net);
+  const costR = SC.cost != null ? "your study" : cn.length >= 5 ? `similar projects' studies · $${fmt(quant(cn, 0.25))}–${fmt(quant(cn, 0.75))}`
+    : reg === "ERCOT" ? "utility-funded in ERCOT" : `atlas estimate · $${fmt(est.net * q25)}–${fmt(est.net * q75)}`;
   const band = r.P >= 0.4 ? "--good" : r.P >= 0.2 ? "--warn" : "--bad";
   const yr = (q) => Math.floor(NOW_F + q);
   const drv = r.terms.filter((x) => Math.abs(x.pp) >= 0.005).sort((a, b) => Math.abs(b.pp) - Math.abs(a.pp));
   const mx = Math.max(0.05, ...drv.map((x) => Math.abs(x.pp)));
-  const res = cp.pool.length, nb = cp.pool.filter((k) => C.b[k]).length;
-  const yrs = cp.pool.filter((k) => C.b[k] && C.yr[k] != null).map((k) => C.yr[k]);
+  const top = r.nb.ranked.slice(0, K.k), cnt = [0, 0, 0];
+  top.forEach((k) => cnt[C.s[k]]++);
+  const yrs = top.filter((k) => C.s[k] === 1 && C.yr[k] != null).map((k) => C.yr[k]);
+  const OUT = [`<b style="color:var(--bad)">Withdrawn</b>`, `<b style="color:var(--good)">Built</b>`, `<b>Still in queue</b>`];
+  const match = (j) => Math.max(0, Math.round(100 * (1 - r.nb.dist[j] / Math.max(r.wsum, 1e-6) / 2)));
+  const adjPts = r.terms.filter((x) => x.v != null).reduce((s, x) => s + x.pp, 0);
   const techName = TECHS.find((x) => x[0] === SC.tech)[1];
   out.innerHTML = `
     <div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="score" aria-label="How the score is built">i</button></span>
       <small>${esc(techName)} · ${fmt(SC.mw)} MW · ${esc(SC.stage)} · ${esc(B.name[i])} ${esc(B.kvl[i])} kV, ${esc(reg)}</small>
       <small class="print-only">Interconnection Headroom Atlas · ${NOW.toISOString().slice(0, 10)}</small></div>
     <div class="sc-top" style="--c:var(${band})"><div class="sc-p">${fmt(100 * r.P)}<small>%</small></div>
-      <div><div class="lab">chance to reach operation</div><div class="exp">Typical new request in ${esc(reg)}: ${pctTxt(S.typical[reg] ?? 0.25)}</div></div></div>
+      <div><div class="lab">chance to reach operation</div>
+        <div class="exp">${r.st === 4 ? `Under construction: ${pctTxt(S.p_construction)} *` : `Similar past projects: ${pctTxt(r.Psim)}${Math.abs(adjPts) >= 0.005 ? ` · your answers ${adjPts >= 0 ? "+" : "−"}${fmt(100 * Math.abs(adjPts))} pts` : ""}`}</div>
+        <div class="exp">Typical new request in ${esc(reg)}: ${pctTxt(S.typical[reg] ?? 0.25)}</div></div></div>
     <div class="metrics">
       <div class="metric"><span class="k">Online by ${esc(SC.target)}</span><span class="v">${t ? pctTxt(t.pBy) : "–"}</span><span class="r">${t ? `if built: ${pctTxt(t.pBy / r.P)}` : ""}</span></div>
       <div class="metric"><span class="k">Expected online</span><span class="v">${t ? yr(t.q50) : "–"}</span><span class="r">${t ? `${yr(t.q25)}–${yr(t.q75)}${r.st === 4 ? " *" : ""}` : ""}</span></div>
@@ -1078,10 +1125,10 @@ function renderScore() {
       <span>${esc(x.k)} <small>${esc(x.lv)}${x.assume ? " *" : ""}</small></span>
       <span class="axis"><span style="${x.pp >= 0 ? "left" : "right"}:50%;width:${50 * Math.abs(x.pp) / mx}%;background:var(${x.pp >= 0 ? "--good" : "--bad"})"></span></span>
       <span class="num">${x.pp >= 0 ? "+" : "−"}${fmt(100 * Math.abs(x.pp))}</span></div>`).join("") : `<p class="note">Under construction: ${pctTxt(S.p_construction)} *</p>`}</div></div>
-    <div class="sec"><span class="eyebrow">Comparable past projects · ${esc(cp.scope)}</span>
-      <p class="note">${fmt(res)} filed 2005–2019 · <b>${pctTxt(nb / Math.max(res, 1))} built</b>${yrs.length ? ` · median ${fmt(quant(yrs, 0.5), 1)} yrs to operation` : ""}</p>
-      <ul class="plist">${cp.top.map((k) => `<li><span class="n">${esc(C.name[k] || C.poi[k] || "Unnamed request")}</span><span class="num">${fmt(C.mw[k])} MW</span>
-        <span class="d">${C.y[k]} · ${esc(C.st[k] || "")} · ${C.b[k] ? `<b style="color:var(--good)">Built</b>${C.yr[k] != null ? ` in ${fmt(C.yr[k], 1)} yrs` : ""}` : `<b style="color:var(--bad)">Withdrawn</b>`}</span></li>`).join("")}</ul></div>
+    <div class="sec"><div class="eyebrow-row"><span class="eyebrow">Most similar past projects</span><button class="info no-print" data-info="matches" aria-label="How projects are matched">i</button></div>
+      <p class="note">${K.k} closest of ${fmt(r.nb.ranked.length)}${r.st >= 2 ? " that signed an agreement" : ""}: <b>${cnt[1]} built</b>, ${cnt[0]} withdrawn${cnt[2] ? `, ${cnt[2]} still in queue` : ""}${yrs.length ? ` · median ${fmt(quant(yrs, 0.5), 1)} yrs to operation` : ""}</p>
+      <ul class="plist">${top.slice(0, 8).map((k, j) => `<li><span class="n">${esc(C.name[k] || C.poi[k] || "Unnamed request")}</span><span class="num">${match(j)}% match</span>
+        <span class="d">${esc(C.techs[C.t[k]])} · ${fmt(C.mw[k])} MW · ${C.y[k]} · ${esc(C.st[k] || "")}${C.cost[k] != null ? ` · $${fmt(C.cost[k])}/kW` : ""} · ${OUT[C.s[k]]}${C.s[k] === 1 && C.yr[k] != null ? ` in ${fmt(C.yr[k], 1)} yrs` : ""}</span></li>`).join("")}</ul></div>
     <dl class="kv print-only">${[["Substation", `${B.name[i]} (${B.kvl[i]} kV, ${reg})`], ["Technology · size", `${SC.tech} · ${fmt(SC.mw)} MW`],
       ["Stage · in queue since", `${SC.stage} · ${SC.qy}`], ["Target online", SC.target], ["Study cost", SC.cost != null ? `$${fmt(SC.cost)}/kW` : "unknown"],
       ...SEGS.map(([k, lab]) => [lab, SC[k]])].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>
@@ -1090,8 +1137,8 @@ function renderScore() {
   $("#sPrint").onclick = () => print();
 }
 function scoreBasis() {
-  const v = D.score.validation;
-  return `Screening estimate from public data: ${fmt(v.n)} LBNL requests 2000–2019 (AUC ${fmt(v.auc_cv, 2)}), LBNL cost studies, EIA-860M permits, NREL ordinances. * = team assumption.`;
+  const K = D.score.knn, v = K.validation;
+  return `Your project is matched against ${fmt(v.n)} past requests filed 2000–2019 (LBNL, with LBNL cost studies); the ${K.k} most similar give the share that reached operation (built = 1, withdrawn = 0, still in queue = its stage's odds). Tested on 2015–2019 filings matched only against earlier ones: AUC ${fmt(v.auc_out_of_time, 2)} (0.5 = coin flip). Permits adjust the result using EIA-860M data; * = team assumption.`;
 }
 
 // ---------------- info popovers ----------------
@@ -1128,8 +1175,12 @@ const INFO = {
   queueahead: (b) => `<p>Every active request here is simulated 10,000 times with its regional, stage-specific odds of being built: expected MW built (P10–P90 range), expected withdrawals, and the chance at least one withdraws, which can trigger a restudy.</p>${+b.dataset.c >= 50 ? `<p>${fmt(+b.dataset.c)}% of these MW were placed here by county, not by name, so some may belong to a nearby substation.</p>` : ""}<p>Projects at nearby substations can also take capacity; the after-queue headroom includes them.</p>`,
   upgrades: (b) => `<p>Lines our model says this project would overload (≥20% of its output flows on them), priced with MISO MTEP24 unit costs: reconductor if the line is heat-limited, otherwise a new parallel line. Your share is split with queued projects that also overload the line.${+b.dataset.more ? " More lines are likely beyond the five tightest." : ""} An independent cross-check on the expected cost.</p>`,
   lineload: "<p>Modeled flow as a share of the usable limit (85% of the screening rating), worst of summer peak and light load. A line that limits many substations is a candidate for reconductoring or storage.</p>",
-  score: () => `<p>${scoreBasis()}</p><p><button class="linkbtn" data-claim="C24">How it is built →</button></p>`,
-  drivers: "<p>Percentage points each answer adds to or takes from the chance, compared with a typical request. * = team assumption, not yet backed by outcome data.</p>",
+  score: () => `<p>${scoreBasis()}</p><p><button class="linkbtn" data-claim="C28">How it is built →</button></p>`,
+  drivers: () => { const T = D.score.knn.typical;
+    return `<p><b>Size, voltage, study cost</b>: points your value adds or costs against a typical past project (${fmt(T.mw)} MW, ${fmt(T.kv)} kV, $${fmt(T.cost)}/kW), with everything else matched the same way.</p><p><b>Region, technology, location</b>: points the result moves because the match uses them (against leaving them out).</p><p>Effects are measured on your ${DRIVER_K} nearest past projects, which is steadier than the ${D.score.knn.k} used for the headline.</p><p><b>Permits, local opposition, offtake</b> are not recorded for past projects, so they adjust the result afterwards: permits from EIA-860M outcomes, * = team assumption. Where a region has no cost studies on record (CAISO, ERCOT), your study cost adjusts the result the same way, using how often studied projects in each cost band were built.</p>`; },
+  matches: () => { const K = D.score.knn, w = K.weights;
+    const unused = K.feats.filter((f) => !w[f]).map((f) => SIM_LABEL[f].toLowerCase());
+    return `<p>Every past request filed 2000–2019 is compared with your project on ${K.feats.filter((f) => w[f]).map((f) => `${SIM_LABEL[f].toLowerCase()} (×${fmt(w[f], 2)})`).join(", ")}. The weights were tuned so that, scored the same way, past projects are ranked as well as possible.${unused.length ? ` Also tested, but no added signal: ${unused.join(", ")}.` : ""}</p><p>Match % = 100 − half the average per-input difference. Projects past an interconnection agreement are matched only with past projects that signed one; in late study the result is midway (in log-odds) between matching at filing and after an agreement.</p>`; },
 };
 const pop = Object.assign(document.createElement("div"), { className: "pop", hidden: true });
 pop.setAttribute("role", "note");

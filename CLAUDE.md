@@ -70,12 +70,17 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   operation × cost-tier multiplier; fit = queue simulation + log-normal model error (σ 0.5); index =
   100 − weighted score (35/30/35). Validation: red substations' studies cost ~1.8× green (C20).
 - **Signals:** green ≥ 250 MW after queue, yellow 75–250, red < 75 or queue > 1.5× N-1 branch capacity.
-- **Project risk score** (`project_model.py`, claims C24–C27): every input is a log-odds term so the page can
-  show it as a driver. Validated: region, technology, size, POI voltage, parallel filings, county ordinance
-  (LBNL 2000–2019, AUC 0.67), study cost (LBNL cost studies), permits (EIA-860M Dec 2021 vs today).
-  Assumptions: local opposition, offtake, 90% under construction. Left out on purpose: service type
-  (recorded inconsistently by region) and proposed COD (LBNL stores the latest date, which leaks the
-  outcome). Modelled headroom showed no clean signal against past outcomes, so it is context, not a driver.
+- **Project risk score** (`project_model.py` + `similarity.py`, claims C24–C28): the headline is similarity
+  matching. The project is compared with every request filed 2000–2019 (weighted distance on region, tech,
+  size, POI voltage, location, filing year, study cost); the K nearest give P(built). Still-active past requests
+  count with their stage odds (otherwise recent cohorts look like failures). Weights are tuned by
+  leave-cluster-out AUC and cached in `data/processed/similarity_weights.json` (`project_model.py --tune` to
+  retune, ~13 min). The page re-implements the distance (`simDists` in `index.html`): keep both in sync.
+  Permits (EIA-860M), opposition and offtake (assumptions) adjust the odds afterwards; so does study cost
+  in regions without cost studies (CAISO, ERCOT), where matching on it would drag every match out of region.
+  K = largest of 25/50/75/100 within 0.01 AUC of the best (steadier scores; currently 100). The logistic model (C24)
+  stays as a benchmark. Left out on purpose: service type (recorded inconsistently by region) and proposed
+  COD (LBNL stores the latest date, which leaks the outcome).
   The EIA-860M archive lives in `data/raw/eia860m_archive/` because `prepare_eia.py` takes the
   alphabetically last file in `data/raw/eia860m/`.
 

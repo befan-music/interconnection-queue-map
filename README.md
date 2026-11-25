@@ -138,20 +138,23 @@ Signals: **green** ≥ 250 MW after queue · **yellow** 75–250 MW · **red** <
 ## Project risk score ("Score my project")
 
 The atlas opens as a three-step flow. **1 Project:** the developer describes their project (technology,
-size, stage, queue date, target date, study cost, permits, local opposition, offtake, parallel filings).
+size, stage, queue date, target date, study cost, permits, local opposition, offtake).
 **2 Location:** they search for or click their substation; the map is coloured by risk grade for that
 project size. **3 Score:** the page returns
 the chance of reaching operation, the chance of being online by the target year, the expected online year,
 network-upgrade cost, the drivers in percentage points, and comparable past projects. It exports to PDF.
 
-- **Public attributes** (C24): logistic regression on 19,761 LBNL requests filed 2000–2019 (active ones
-  weighted by their stage odds). AUC 0.67 vs 0.58 for region alone; the lowest-rated tenth was 9% built,
-  the highest 49%. A second fit after an interconnection agreement scores later stages.
+- **Similarity matching** (C28, `similarity.py`): the project is compared with all 19,761 requests filed
+  2000–2019 on region, technology, size, POI voltage, location, filing year and study cost (weighted distance,
+  weights tuned on the history). The 100 most similar give the share that reached operation (built 1, withdrawn 0,
+  still queued = its stage's odds). Tested on 2015–2019 filings matched only against earlier ones it beats the
+  logistic regression of C24; numbers in C28. Parallel filings and county ordinances were tested and dropped
+  (no added signal).
 - **Study cost** (C25): 63% of requests assigned < $10/kW of network upgrades were built, 3% of those > $400/kW.
 - **Permits** (C26): EIA-860M planned units, December 2021 → today: 32% built with approvals not started,
-  49% with approvals received.
+  49% with approvals received. Applied as an odds adjustment, since past requests do not record permits.
 - **Local opposition, offtake, construction** (C27): team assumptions, marked * on the page.
-- **Time**: comparable built projects (same region, technology, ±2× size), conditioned on years already in the queue.
+- **Time**: the most similar built projects, conditioned on years already in the queue.
 
 ## Limitations (what public data cannot give)
 

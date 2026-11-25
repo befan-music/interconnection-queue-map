@@ -715,6 +715,57 @@ def c27_assumptions():
           SCORE_USE, "project_model.py")
 
 
+def c28_similarity():
+    m = json.loads((PROCESSED / "project_model.json").read_text())
+    k = m["knn"]
+    v, w = k["validation"], k["weights"]
+    dist = {"region": "0 same region, 1 other", "tech": "0 same, 0.5 related (e.g. solar / solar+storage), 1 other",
+            "size": "1 per doubling of MW (max 2)", "kv": "1 per doubling of POI voltage; 0.5 if unknown",
+            "geo": f"km between POIs / {k['geo_km']}; 1 if unknown", "year": "years between filings / 10 (new = 2019)",
+            "sib": "parallel filings level (0, 1–2, 3+) difference / 2",
+            "ord": "county ordinance level difference / 2 (solar, wind)",
+            "cost": "|ln((a+5)/(b+5))| / ln 3 of study $/kW; 1 if no study on record"}
+    rows = [[f, dist[f], f"{w[f]:g}"] for f in k["feats"]]
+    claim("C28", "Matching a new project to similar past projects",
+          f"AUC {v['auc']:.2f} · {100 * v['decile_low']:.0f}% → {100 * v['decile_high']:.0f}% built",
+          f"Each of {n(v['n_resolved'])} past requests that were built or withdrawn (filed 2000–2019) was scored from its "
+          f"{v['k']} most similar other past requests, leaving out its own filing cluster. The tenth scored lowest was "
+          f"{100 * v['decile_low']:.0f}% built and the tenth scored highest {100 * v['decile_high']:.0f}% (AUC {v['auc']:.2f}; "
+          f"the logistic model of C24 reaches {v['auc_logistic_cv']:.2f} on the same history). The atlas scores a new "
+          "project the same way.",
+          "Calculation",
+          [LBNL_SRC("q_year, q_status, ia_date, type_clean, mw_1-3, region, fips_code, poi_name, q_date"),
+           src("data/raw/ordinances/solar_ordinances_2025.xlsx", "sheet County-Level"),
+           src("data/raw/ordinances/wind_ordinances_2025.xlsx", "sheet County-Level")] +
+          [src(f"data/raw/costs/{f}", "network cost per kW, joined by region + queue ID") for f in COST_FILES[:5]],
+          [f"Database: all {n(v['n'])} requests filed 2000–2019. Outcome = 1 built, 0 withdrawn; the {n(v['n_active'])} still "
+           "in a queue count with their region × stage odds (C17), so recent cohorts, whose resolved part is mostly early "
+           "withdrawals, are not biased towards failure. Attributes: region, technology, "
+           "MW, POI voltage and location (located LBNL history), parallel filings, county ordinance (C24), interconnection "
+           f"agreement, and network cost from LBNL cost studies where one exists ({n(v['n_cost'])} requests).",
+           "Distance to each past project = Σ weight × per-input distance (table). The K nearest give "
+           f"P(built) = (sum of their outcomes + {k['m']} × base rate) / (K + {k['m']}).",
+           f"Weights and K were tuned by random search (71 weight sets) and coordinate refinement, maximising AUC on "
+           f"3,000 past projects each scored from all others except its own filing cluster (same county and technology "
+           f"within a year). K is the largest neighbour count within 0.01 AUC of the best "
+           f"(AUC by K: {', '.join(f'{kk}: {a:.3f}' for kk, a in v['auc_by_k'].items())}), because with few "
+           f"neighbours one project's score jumps when an input changes slightly. Chosen: K = {v['k']}.",
+           f"Out-of-time check: past projects filed 2015–2019 scored only from those filed by 2014: AUC "
+           f"{v['auc_out_of_time']:.2f}, predicted {100 * v['oot_pred']:.0f}% built vs {100 * v['oot_actual']:.0f}% actual.",
+           f"With a study cost: AUC {v['auc_cost_with']:.2f} on the {n(v['n_cost'])} requests that have one, vs "
+           f"{v['auc_cost_without']:.2f} when cost is left out of the match.",
+           f"After an interconnection agreement (matched only with past projects that signed one): AUC {v['auc_ia']:.2f} "
+           f"on {n(v['n_ia'])} requests.",
+           "Permits, local opposition and offtake are not recorded for past projects; the page applies them afterwards "
+           "as odds adjustments (C26, C27). In regions with no cost studies on record (CAISO, ERCOT) the study cost is "
+           "applied the same way, from the cost bands of C25, instead of being matched."],
+          {"columns": ["Input", "Distance", "Weight"], "rows": rows},
+          "Similarity is only as good as what the history records. Requests are matched to locations by POI name or "
+          "county (C8), and the 2000–2019 outcomes reflect older queue rules. Validation can only use resolved requests, "
+          "which for recent filings skew to early withdrawals, so mid-range scores look a few points high against them.",
+          SCORE_USE, "similarity.py")
+
+
 def main():
     lb = read_lbnl_raw()
     b = gpd.read_parquet(PROCESSED / "buses.parquet")
@@ -747,6 +798,7 @@ def main():
     c25_cost_outcome()
     c26_permits()
     c27_assumptions()
+    c28_similarity()
     out = {"generated": str(date.today()), "claims": CLAIMS}
     (MAP_DATA / "claims.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
     for c in CLAIMS:
