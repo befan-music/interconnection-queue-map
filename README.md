@@ -227,8 +227,9 @@ the migration. Other users ever see only:
 3. Under Authentication → URL configuration, set the Site URL to the live map
    (`https://befan-music.github.io/interconnection-queue-map/`) and add `http://localhost:8000/` as a redirect URL.
    The built-in email sender is rate-limited; add your own SMTP before inviting real users.
-4. Put the project URL and the public `anon` key (Project settings → API) into `map/data/cloud.json`. The anon key is
-   meant to be public: row-level security, not the key, protects the data. Push, and the map switches to accounts.
+4. Put the project URL and the publishable key (`sb_publishable_…`, or the legacy `anon` key; Project settings → API
+   Keys) into `map/data/cloud.json` as `anon_key`. That key is meant to be public: row-level security, not the key,
+   protects the data. Push, and the map switches to accounts.
 
 The schema is tested on a real Postgres (PGlite, Postgres compiled to WebAssembly, with Supabase's `auth` stubbed),
 including the privacy rules above:
