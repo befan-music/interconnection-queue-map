@@ -365,10 +365,10 @@ details.model summary { cursor: pointer; font-weight: 600; font-size: 12.5px; co
 body:has(#intro:not([hidden])) #map { filter: blur(6px) saturate(.85); }
 body:has(#intro:not([hidden])) .rail, body:has(#intro:not([hidden])) .mapkey, body:has(#intro:not([hidden])) .zoom, body:has(#intro:not([hidden])) .inspector { visibility: hidden; }
 body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
-.intro { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 16px;
+.intro { position: fixed; inset: 0; z-index: 25; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px; overflow-y: auto;
   background: color-mix(in srgb, var(--bg) 30%, transparent); }
 .intro[hidden] { display: none; }
-.intro-box { width: min(420px, 100%); display: grid; gap: 18px; padding: 26px 26px 24px; border-radius: 14px;
+.intro-box { box-sizing: border-box; width: min(420px, 100%); display: grid; gap: 18px; padding: 26px 26px 24px; border-radius: 14px;
   background: var(--panel); border: 1px solid var(--rule); box-shadow: var(--shadow); }
 .intro-box h2 { margin: 0; font: 700 30px/1.05 var(--f-display); letter-spacing: .01em; text-wrap: balance; }
 .intro-box h2 span { color: var(--accent); }
@@ -380,6 +380,18 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
 .intro-steps span.t { color: var(--muted); }
 .intro .cta { padding: 13px 14px; font-size: 18px; }
 .intro .cta:disabled { opacity: .55; cursor: progress; }
+/* signed out (database connected): Log in | Create account, then the email form, then "check your inbox" */
+.intro-act { display: grid; gap: 10px; }
+.intro-act > .cta { width: 100%; }
+.intro-auth { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.intro-auth .ghost { font: 600 18px/1 var(--f-display); letter-spacing: .02em; padding: 13px 14px; color: var(--ink); }
+.intro .signin { gap: 10px; }
+.intro .signin input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px; font-size: 14.5px; }
+.intro .back { justify-self: start; }
+.intro-msg:empty { display: none; }
+.intro-msg { color: var(--ink); }
+.intro-sent { margin: 0; font-size: 14.5px; line-height: 1.45; }
+.intro-who { text-align: center; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } #map { transition: none; } }
 @media print {
   :root:not(#_print) {
@@ -407,7 +419,7 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
       <li><span class="n">2</span><span><b>Location</b><span class="t">click where on the map</span></span></li>
       <li><span class="n">3</span><span><b>Estimate</b><span class="t">odds, cost and time from past projects nearby</span></span></li>
     </ol>
-    <button class="cta" id="introGo" disabled>Loading the grid…</button>
+    <div class="intro-act" id="introAct"><button class="cta" id="introGo" disabled>Loading the grid…</button></div>
   </div>
 </div>
 
@@ -1201,7 +1213,12 @@ const signedIn = () => API.mode === "cloud" && !!API.user;
 function loadScript(src) {
   return new Promise((ok, no) => document.head.appendChild(Object.assign(document.createElement("script"), { src, onload: ok, onerror: no })));
 }
-async function apiInit() {
+// back from the emailed link? (read before supabase-js consumes the #access_token / #error_description)
+const AUTH_BACK = (() => { const h = new URLSearchParams(location.hash.slice(1));
+  return { hash: h.has("access_token") || h.has("error_description"), err: h.get("error_description") }; })();
+const STORE_PENDING = "atlas.pendingProfile";   // name and company from "Create account", saved once signed in
+// connect while the grid loads (needs no map data)
+async function apiConnect() {
   try {
     if (window.ATLAS_TEST_CLOUD) API.client = window.ATLAS_TEST_CLOUD;   // stand-in used by the headless tests
     else {
@@ -1210,15 +1227,83 @@ async function apiInit() {
       await loadScript(SUPABASE_JS);
       API.client = window.supabase.createClient(cfg.url, cfg.anon_key);
     }
-    API.mode = "cloud";
     const { data } = await API.client.auth.getSession();
     API.user = data?.session?.user ?? null;
-    API.client.auth.onAuthStateChange((_ev, session) => {
-      const was = API.user?.id; API.user = session?.user ?? null;
-      if (API.user?.id !== was) onAccount();
-    });
-    onAccount();
-  } catch (err) { API.mode = "local"; API.client = null; console.warn("Account database unavailable:", err); renderAppBar(); }
+    API.mode = "cloud";
+  } catch (err) { API.mode = "local"; API.client = null; API.user = null; console.warn("Account database unavailable:", err); }
+  if (AUTH_BACK.hash) history.replaceState(history.state, "", location.pathname + location.search);
+}
+// once the map is up: follow sign-ins and sign-outs (also from other tabs)
+function apiStart() {
+  if (API.mode !== "cloud") return;
+  API.client.auth.onAuthStateChange((_ev, session) => {
+    const was = API.user?.id; API.user = session?.user ?? null;
+    if (API.user?.id === was) return;
+    // the account ended (logged out here or in another tab, or expired): start clean, so nothing of it
+    // is saved into the next account that logs in on this computer
+    if (was) { store.del(STORE_APPS); location.reload(); return; }
+    setTimeout(() => { onAccount(); gate(); }, 0);   // outside the callback: supabase-js holds its lock while it runs
+  });
+  onAccount();
+}
+
+// The welcome box. With the database connected the atlas opens only to signed-in users:
+// Log in | Create account → the email form → "check your inbox"; the emailed link signs in.
+// Without it (no data/cloud.json, or Supabase unreachable) it opens as before, saved in this browser.
+const INTRO = { view: "loading", kind: "login", email: "" };
+const gated = () => API.mode === "cloud" && !API.user;
+function enterAtlas() { $("#intro").hidden = true; $("#railBody").focus?.(); }
+function renderIntro(view = INTRO.view, msg = "") {
+  INTRO.view = view;
+  const el = $("#introAct"), em = esc(INTRO.email), reg = view === "register";
+  if (view === "go") el.innerHTML = `<button class="cta" id="introGo">Review your interconnection project →</button>
+    ${API.user ? `<p class="note intro-who">${esc(API.user.email || "Signed in")} · <button class="linkbtn" data-auth="signout">Log out</button></p>` : ""}`;
+  else if (view === "choose") el.innerHTML = `<p class="note intro-msg" role="alert">${msg}</p>
+    <div class="intro-auth"><button class="ghost" data-auth="login">Log in</button><button class="cta" data-auth="register">Create account</button></div>`;
+  else if (view === "sent") el.innerHTML = `<p class="intro-sent">Check your inbox: the link we sent to <b>${em}</b> opens the atlas.</p>
+    <button class="linkbtn back" data-auth="${INTRO.kind}">Use another email</button>`;
+  else el.innerHTML = `<form class="signin" id="authForm">
+      ${reg ? `<div class="f2"><label>Name<input type="text" name="pname" maxlength="80" autocomplete="name" required></label>
+        <label>Company<input type="text" name="company" maxlength="120" autocomplete="organization"></label></div>` : ""}
+      <label>Work email<input type="email" name="email" required autocomplete="email" placeholder="you@company.com" value="${em}"></label>
+      <button class="cta" type="submit">${reg ? "Create account" : "Email me a login link"}</button>
+      <p class="note intro-msg" role="alert">${msg}</p>
+      <button type="button" class="linkbtn back" data-auth="choose">← Back</button></form>`;
+  el.querySelector("input, .cta")?.focus();
+}
+function gate() {   // just signed in (the emailed link opened in another tab of this browser): open the atlas here too
+  if (!gated() && !$("#intro").hidden && INTRO.view !== "go" && INTRO.view !== "loading") enterAtlas();
+}
+async function onIntroClick(e) {
+  if (e.target.closest("#introGo")) { enterAtlas(); return; }
+  const a = e.target.closest("[data-auth]"); if (!a) return;
+  if (a.dataset.auth === "signout") { await signOut(); return; }
+  if (a.dataset.auth !== "choose") INTRO.kind = a.dataset.auth;
+  renderIntro(a.dataset.auth);
+}
+async function onAuthSubmit(e) {
+  e.preventDefault();
+  const f = e.target, reg = INTRO.view === "register", btn = f.querySelector("button[type=submit]"), msg = f.querySelector(".intro-msg");
+  const email = f.elements.email.value.trim();
+  INTRO.email = email; INTRO.kind = INTRO.view; btn.disabled = true; msg.textContent = "";
+  try {
+    const { error } = await API.client.auth.signInWithOtp({ email,
+      options: { shouldCreateUser: reg, emailRedirectTo: location.origin + location.pathname } });
+    if (error) throw error;
+    if (reg) store.set(STORE_PENDING, { email: email.toLowerCase(), display_name: f.elements.pname.value.trim(), company: f.elements.company.value.trim() });
+    renderIntro("sent");
+  } catch (err) {
+    btn.disabled = false;
+    const m = `${err.code || ""} ${err.message || err}`;
+    msg.innerHTML = /signups? not allowed|otp_disabled/i.test(m) ? `No account for this email yet. <button type="button" class="linkbtn" data-auth="register">Create one</button>`
+      : /rate limit|security purposes/i.test(m) ? "Too many links requested. Wait a minute and try again." : esc(err.message || String(err));
+  }
+}
+async function signOut() {
+  // the browser copy goes too, so the next person on this computer starts clean
+  try { await API.client.auth.signOut(); } catch (err) { console.warn(err); }
+  store.del(STORE_APPS); store.del(STORE_PENDING);
+  location.reload();
 }
 async function rpc(fn, args) {
   const { data, error } = await API.client.rpc(fn, args);
@@ -1229,8 +1314,19 @@ async function onAccount() {
   API.profile = null; API.cloudIds = null;
   if (signedIn()) {
     try { API.profile = await rpc("get_profile"); } catch (err) { console.warn(err); }
-    saveState();          // the open application goes to the account
-    refreshInterest();
+    const pend = store.get(STORE_PENDING);   // name and company given at "Create account"
+    if (pend && pend.email === String(API.user.email || "").toLowerCase()) {
+      if (!API.profile?.display_name && (pend.display_name || pend.company)) {
+        try { API.profile = await rpc("save_profile", { p: { display_name: pend.display_name, company: pend.company } }); } catch (err) { console.warn(err); }
+      }
+      store.del(STORE_PENDING);
+    }
+    // an empty application stays out of the account: open the latest one there instead
+    let opened = false;
+    if (!SITES.length && !SC.name) {
+      try { const list = await rpc("list_applications"); if (list?.length) { await openApp(list[0].id); opened = true; } } catch (err) { console.warn(err); }
+    } else saveState();   // the open application goes to the account
+    if (!opened) refreshInterest();
   } else SITES.forEach((s) => { s.interest = null; });
   renderAppBar();
   if ($("#apps").open) renderApps();
@@ -1328,10 +1424,8 @@ const subName = (node) => { const i = D.buses.idx.get(Number(node)); return i ==
 async function renderApps(focus = "") {
   const el = $("#appsBody");
   const acct = API.mode !== "cloud" ? `<div class="acct-row"><span>Saved in this browser</span><button class="info" data-info="account" aria-label="About accounts">i</button></div>`
-    : !API.user ? `<form class="signin" id="signForm"><label>Sign in to keep your applications in your account
-        <input type="email" id="signEmail" required autocomplete="email" placeholder="you@company.com"></label>
-        <button class="cta" type="submit">Email me a sign-in link</button><p class="note" id="signMsg"></p></form>`
-    : `<div class="acct-row"><span>${esc(API.user.email || "Signed in")}</span><button class="linkbtn" id="signOut">Sign out</button></div>`;
+    : !API.user ? ""   // signed out, the welcome box covers the atlas
+    : `<div class="acct-row"><span>${esc(API.user.email || "Signed in")}</span><button class="linkbtn" id="signOut">Log out</button></div>`;
   el.innerHTML = `<div class="dlg-head"><h2 id="aTitle">My applications</h2><button class="close" style="position:static" id="aClose" aria-label="Close">×</button></div>
     ${acct}
     <div class="btn-row"><span></span><button class="cta" id="appNew">New application</button></div>
@@ -1376,7 +1470,7 @@ async function onAppsClick(e) {
   const t = e.target;
   if (t.closest("#aClose")) { $("#apps").close(); return; }
   if (t.closest("#appNew")) { newApplication(); return; }
-  if (t.closest("#signOut")) { await API.client.auth.signOut(); return; }
+  if (t.closest("#signOut")) { await signOut(); return; }
   const op = t.closest("[data-app-open]"); if (op) { try { await openApp(op.dataset.appOpen); } catch (err) { alertIn("#appList", err); } return; }
   const del = t.closest("[data-app-del]");
   if (del) {   // two clicks: the first asks
@@ -1390,16 +1484,6 @@ async function onAppsClick(e) {
   if (imp) { imp.disabled = true; try { await importLocal(imp.dataset.ids.split(",")); } catch (err) { console.warn(err); } renderApps(); }
 }
 function alertIn(sel, err) { const el = $(sel); if (el) el.insertAdjacentHTML("afterbegin", `<p class="note">${esc(err.message || String(err))}</p>`); }
-async function onAppsSubmit(e) {
-  if (!e.target.closest("#signForm")) return;
-  e.preventDefault();
-  const email = $("#signEmail").value.trim(), msg = $("#signMsg");
-  try {
-    const { error } = await API.client.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) throw error;
-    msg.textContent = `Sign-in link sent to ${email}.`;
-  } catch (err) { msg.textContent = err.message || String(err); }
-}
 async function onAppsChange(e) {
   if (!e.target.closest("#profDet")) return;
   try {
@@ -2044,7 +2128,7 @@ const INFO = {
     : LENS[lens].legend.filter((l) => l[2]).map(([, k, d]) => `<li><b>${esc(k)}</b>: ${esc(d)}</li>`).join("")}</ul>`,
   location: `<p>Click the map where your project could go. Each click adds a location (up to ${MAX_SITES}); compare them in step 3 and pick the best. Every past interconnection request within the radius becomes that location's estimate; if none falls inside, the nearest one is used.</p><p>The radius starts at ${R_DEFAULT} miles and applies to every location, so they compare fairly: drag the slider or type any size. Click a numbered pin to select it. "Go to" only moves the map.</p>`,
   compare: () => `<p><b>Nearby</b>: share of past projects within the radius that reached operation. <b>Model</b>: the model score for your project at the nearest substation (matches technology, size, voltage, year and cost; ranks outcomes better, C33). <b>Fits</b>: chance your project still fits after the queue there. <b>$/kW</b>: all-in cost.</p><p><b>★ Recommended</b>: highest model chance × chance it fits${isLoad() ? " (large load: highest chance it fits)" : ""}; lower $/kW breaks ties.</p>`,
-  account: () => `<p>Your applications are saved in this browser.${API.mode === "cloud" ? " Sign in to keep them in your account and open them anywhere." : " Accounts appear once the atlas's database is connected."}</p>`,
+  account: () => `<p>${API.mode === "cloud" ? "Your applications are saved to your account: log in anywhere to open them." : "Your applications are saved in this browser. Accounts appear once the atlas's database is connected."}</p>`,
   interest: `<p>Other applicants who saved a location at this substation in an application in the last 12 months, each counted once. Counts below 3 are not shown, so no one can be singled out. Who they are stays private unless they choose to be visible.</p>`,
   peers: `<p>Off by default. When on, applicants who are also visible and saved a location at the same substation see your name and company and can ask for an introduction. Your email is shared only if you accept. Use it to find partners: share a costly upgrade, a study, or a line.</p>`,
   estimate: () => `<p><b>Projects used</b>: every interconnection request filed 2000–2019 (LBNL) located within the radius, whatever its technology or size.</p>
@@ -2143,7 +2227,6 @@ function wire() {
   // My applications
   $("#appBtn").onclick = () => openApps();
   $("#appsBody").addEventListener("click", onAppsClick);
-  $("#appsBody").addEventListener("submit", onAppsSubmit);
   $("#appsBody").addEventListener("change", onAppsChange);
   $("#openMethod").onclick = () => $("#method").showModal();
   $("#openClaims").onclick = () => $("#claims").showModal();
@@ -2216,6 +2299,9 @@ function wire() {
 }
 
 async function main() {
+  $("#intro").addEventListener("click", onIntroClick);
+  $("#intro").addEventListener("submit", onAuthSubmit);
+  const acct = apiConnect();   // the account database connects while the grid loads
   try { await load(); } catch (err) {
     $("#intro").hidden = true;   // show the error, not the intro
     $("#loadmsg").textContent = "The model data could not be loaded. If you opened this file directly, serve the map folder over HTTP (python -m http.server) and reload.";
@@ -2233,17 +2319,19 @@ async function main() {
     minZoom: 2.5, maxZoom: 13,
   });
   map.touchZoomRotate.disableRotation();
-  map.on("load", () => {
+  map.on("load", async () => {
     addLayers(); wire(); renderProjectForm(); renderMethod(); renderClaims();
     if (isLoad()) setLens("load"); else renderKey();
     if (hasLoc()) { drawSites(); markSel(SC.bus); }
-    renderAppBar(); apiInit();
+    renderAppBar();
     goStep(hasLoc() ? 3 : 1); openClaimFromHash();
     $("#loading").hidden = true;
-    // the intro stays until its call to action: the map is blurred behind it and the panel hidden
-    const go = $("#introGo");
-    go.textContent = "Review your interconnection project →"; go.disabled = false; go.focus();
-    go.onclick = () => { $("#intro").hidden = true; $("#railBody").focus?.(); };
+    // the intro stays until its call to action (signed out: Log in | Create account); the map is blurred behind it
+    await acct;
+    apiStart(); renderAppBar();
+    if (gated()) renderIntro("choose", AUTH_BACK.err ? "That link has expired or was already used. Log in to get a new one." : "");
+    else if (API.user && AUTH_BACK.hash) enterAtlas();   // back from the emailed link: straight in
+    else renderIntro("go");
   });
 }
 main();

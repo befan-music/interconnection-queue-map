@@ -198,8 +198,10 @@ recommended one: highest model chance × chance it still fits, lower $/kW on tie
 comparison and the selected location in full. **My applications** (under the title) lists, opens, creates and
 deletes applications.
 
-Without a database everything stays in the browser (localStorage). With one, users sign in by email link and their
-applications are kept in their account. The database is a Supabase project (Postgres with built-in email sign-in,
+Without a database everything stays in the browser (localStorage). With one, the atlas opens only after signing in:
+the welcome box offers Log in and Create account (name, company, work email), both by an emailed link, no password,
+and applications are kept in the account. Logging out clears the browser's copy. This gate is on the page only: the
+model data in `map/data/` stays publicly readable. The database is a Supabase project (Postgres with built-in email sign-in,
 free tier); the schema is `supabase/migrations/20261130000000_applications.sql`:
 
 | Table | Holds |

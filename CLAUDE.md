@@ -34,6 +34,13 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   "i" buttons (`<button class="info" data-info="key">`, text in the `INFO` object in `index.html`).
   The page opens on an intro (`#intro`): only the map, blurred, and one box with the three steps and the CTA
   "Review your interconnection project"; CSS `:has(#intro:not([hidden]))` hides the panel until it is clicked.
+  With the database connected the intro is a login gate (`renderIntro`, `INTRO.view`): signed out it shows Log in |
+  Create account instead of the CTA → email form (`signInWithOtp`; Log in uses `shouldCreateUser: false`, so an
+  unknown email is told to create an account) → "check your inbox". Name/company from Create account wait in
+  localStorage (`atlas.pendingProfile`) until the link signs in, then go to `save_profile`. Back from the link
+  (`AUTH_BACK`) the atlas opens directly; signed in on load, the CTA shows with the email and Log out. On sign-in an empty
+  application is not saved: the latest one in the account opens instead. Any end of a session (log out, other tab,
+  expiry) clears `atlas.apps.v1` and reloads, so nothing carries into the next account. No database: the old CTA.
   The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Locations (each click on the map
   adds one to `SITES`, up to 8, numbered pins; one radius `LOC.r` for all, default 10 miles, slider 1–200 plus a
   number field for any size; "Go to" search only moves the map) → 3 Estimate (comparison table when 2+ locations:
@@ -48,7 +55,8 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   **Applications**: step 1 + the locations = one application (`APP_ID`, `appFromState`/`stateFromApp`, the same shape
   as the database rows). "My applications" (bar under the title, `#apps` dialog) lists / opens / creates / deletes
   them. Kept in localStorage (`atlas.apps.v1`) and, when `map/data/cloud.json` names a Supabase project, in the
-  user's account (email-link sign-in; `API`, `rpc()`; supabase-js loaded from jsDelivr only then). The page uses only
+  user's account (email-link sign-in from the intro; `apiConnect` runs while the grid loads, `apiStart` after; `API`,
+  `rpc()`; supabase-js loaded from jsDelivr only then). The page uses only
   the RPC functions of `supabase/migrations/20261130000000_applications.sql`: `save_application`, `list_applications`,
   `get_application`, `delete_application`, `get_profile`, `save_profile`, `site_interest` ("reviewed by N", others
   only, k ≥ 3, 12 months), `peers_at` (visible users, give to get), `request_intro`, `my_intros`, `answer_intro`.
