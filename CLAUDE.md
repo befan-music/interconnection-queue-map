@@ -25,17 +25,23 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   7. `export_map.py`: compact JSON for the web map; `changes.json` (queue changes) and `meta.json.applicant`
      (Order 2023 deposit/penalty rules, line-cost routing factor, load σ from `applicant.py`, the single source
      for the page and claims C30/C32)
-  8. `claims.py`: recomputes every quantitative claim (C1–C32) with sources and steps into
+  8. `claims.py`: recomputes every quantitative claim (C1–C33) with sources and steps into
      `map/data/claims.json`, shown in the map's "Claims & calculations" panel. Rule: any new number
      we cite must be added here, not computed ad hoc in the terminal.
 - `map/index.html` + `map/data/*.json`: MapLibre web map in Claude-artifact format (no doc skeleton).
   Run locally with `python -I pipeline/serve_map.py` (wraps it into `_site/` like the Pages workflow).
   UI rule: keep on-page text minimal (data, labels, colour keys); explanations and definitions go behind
   "i" buttons (`<button class="info" data-info="key">`, text in the `INFO` object in `index.html`).
-  The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Locations (up to 5 in
-  `SITES`: typed town / county / substation, or a map click → nearest modelled substation ≥ 100 kV; no
-  suggested sites) → 3 Score (comparison table + full result for the selected site, PDF export). Lenses, layers and
-  filters sit in a collapsed "Map options"; risk weights are fixed at the defaults (no UI).
+  The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Location (a click anywhere on
+  the map places the project, `LOC`; radius default 10 miles, slider 1–200 plus a number field for any size; "Go to"
+  search only moves the map) → 3 Estimate (every past request in `comps.json` within the radius, or the nearest one if
+  none: chance to reach operation with 3 pseudo-projects at the region's rate, median years to operation, median
+  study cost, by technology and filing period, the active queue inside the radius, and the list of projects used;
+  then the nearest modelled substation ≥ 100 kV (`SITES[0]`) and the full model score for it, collapsed and computed
+  on open; PDF export). A click on the map in any step goes straight to the estimate. The radius estimate predicts
+  outcomes weakly (C33: AUC ~0.60 vs 0.76 for the model score), which is why the model score stays underneath.
+  The project and location are kept in localStorage. Lenses, layers and filters sit in a collapsed "Map options";
+  risk weights are fixed at the defaults (no UI).
 - `data/`: git-ignored, re-create with `python -I pipeline/run_all.py --fetch` (~1 h, OSM is slowest)
 
 ## Environment notes (Windows)

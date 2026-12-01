@@ -893,6 +893,72 @@ def c32_order2023():
           ["Atlas: Score my project (cash at risk)"], "applicant.py")
 
 
+RADII_MI = (5, 10, 25, 50, 100)
+
+
+def c33_radius_estimate():
+    """The map's location estimate: past projects within a radius of a clicked point, validated on history."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    from similarity import auc
+    C = json.loads((MAP_DATA / "comps.json").read_text())
+    v = json.loads((PROCESSED / "project_model.json").read_text())["knn"]["validation"]
+    lat = np.array([np.nan if x is None else x for x in C["lat"]], float)
+    lon = np.array([np.nan if x is None else x for x in C["lon"]], float)
+    o, s, t, y, rg = (np.array(C[k], float) for k in ("o", "s", "t", "y", "rg"))
+    idx = np.where(~np.isnan(lat))[0]
+    o, s, t, y, rg = o[idx], s[idx], t[idx], y[idx], rg[idx]
+    X = np.column_stack([lon[idx] * 111.0 * np.cos(np.radians(lat[idx])), lat[idx] * 111.0])   # km
+    tree = cKDTree(X)
+    reg_rate = {r: o[rg == r].mean() for r in np.unique(rg)}
+    m = 3
+    test = np.where(s < 2)[0]
+    yb = s[test] == 1
+
+    def own_cluster(q, cand):   # the request itself and its re-filings: same spot, same technology, within a year
+        return (np.abs(X[cand] - X[q]).sum(1) < 1.5) & (t[cand] == t[q]) & (np.abs(y[cand] - y[q]) <= 1)
+
+    rows, res = [], {}
+    for r_mi in RADII_MI:
+        pred, cnt = np.zeros(len(test)), np.zeros(len(test))
+        for j, (q, lst) in enumerate(zip(test, tree.query_ball_point(X[test], r_mi * 1.609344))):
+            lst = np.asarray(lst, int)
+            lst = lst[~own_cluster(q, lst)]
+            if not len(lst):   # none inside: the nearest other request
+                _, near = tree.query(X[q], k=30)
+                near = np.asarray(near, int)
+                lst = near[~own_cluster(q, near)][:1]
+            cnt[j] = len(lst)
+            pred[j] = (o[lst].sum() + m * reg_rate[rg[q]]) / (len(lst) + m)
+        res[r_mi] = auc(yb, pred)
+        rows.append([f"{r_mi} mi", f"{res[r_mi]:.3f}", n(np.median(cnt)), f"{100 * np.mean(cnt <= 1):.0f}%"])
+    a_reg = auc(yb, np.array([reg_rate[r] for r in rg[test]]))
+    rows += [["Region only", f"{a_reg:.3f}", "–", "–"], ["Similarity model (C28)", f"{v['auc']:.3f}", "–", "–"]]
+    claim("C33", "Estimating from past projects near a location",
+          f"AUC {res[10]:.2f} at 10 mi vs {v['auc']:.2f} for the model score",
+          f"The map's location estimate uses every past request within a radius of the clicked point. Scored the same way, "
+          f"each of {n(len(test))} past requests that were built or withdrawn is ranked with AUC {res[10]:.2f} at 10 miles "
+          f"(0.5 = coin flip), little better than its region alone ({a_reg:.2f}) and well below the similarity model "
+          f"({v['auc']:.2f}), which also matches technology, size, voltage, filing year and cost.",
+          "Calculation",
+          [LBNL_SRC("q_year, q_status, IA_phase_clean, type_clean, mw_1-3, region, poi_name, county"),
+           {"name": "Atlas similarity database", "file": "map/data/comps.json", "detail": "lat, lon, o, s, t, y, rg",
+            "url": None, "retrieved": ""}],
+          ["Projects: the located requests filed 2000–2019 of C28 (built = 1, withdrawn = 0, still in queue = its region and "
+           "stage odds, C17), each at the substation it was matched to (C8).",
+           f"Estimate at a point: (sum of outcomes within the radius + {m} × the region's mean outcome) ÷ (projects + {m}). If "
+           "no project falls inside, the nearest one is used.",
+           "Validation: each past request that was built or withdrawn is estimated from the others around it, leaving out "
+           "itself and its re-filings (same location, technology and filing year ± 1), then ranked against its outcome (AUC).",
+           "The page also shows the median years to operation of those built and the median network cost of their LBNL "
+           "cost studies, and the active queue inside the radius (not part of the estimate)."],
+          {"columns": ["Radius", "AUC", "Median projects inside", "None inside"], "rows": rows},
+          "Location alone says little about whether a project gets built: technology, size, filing year and study cost "
+          "matter more (C24, C28). Requests placed by county (C8) may sit on the wrong substation. The model score is "
+          "shown under the estimate for that reason.",
+          ["Atlas: location estimate (step 3)"], "claims.py")
+
+
 def main():
     lb = read_lbnl_raw()
     b = gpd.read_parquet(PROCESSED / "buses.parquet")
@@ -930,7 +996,8 @@ def main():
     c30_all_in_cost()
     c31_queue_changes()
     c32_order2023()
-    out ={"generated": str(date.today()), "claims": CLAIMS}
+    c33_radius_estimate()
+    out = {"generated": str(date.today()), "claims": CLAIMS}
     (MAP_DATA / "claims.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
     for c in CLAIMS:
         log(f"{c['id']:>4} {c['title']}: {c['value']}")

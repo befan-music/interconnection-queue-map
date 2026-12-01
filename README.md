@@ -141,11 +141,21 @@ The atlas opens as a three-step flow built around the applicant's decisions: whe
 whether the cash at risk is worth it, and (once queued) whether to continue.
 **1 Project:** technology (or a large load such as a data center), size, target date, service type
 (energy-only ERIS or NRIS), and permits, local opposition and offtake. "Already in a queue?" adds stage,
-queue year and study cost. **2 Location:** a town, county or substation (Census gazetteer,
-`map/data/places.json`) or a map click; a place connects at the nearest modelled substation of 100 kV or more,
-and the distance is priced as a line to the substation. Up to five locations. **3 Score:** a comparison table
-(chance to reach operation, chance the project still fits after the queue, all-in $/kW, chance of being online
-by the target year), then for the selected site:
+queue year and study cost. **2 Location:** a click anywhere on the map places the project. A radius around it
+(10 miles by default, any size) selects the past projects used; "Go to" (Census gazetteer, `map/data/places.json`)
+only moves the map. A click in any step goes straight to the estimate. **3 Estimate:** every past interconnection
+request (filed 2000–2019, LBNL) within the radius, or the nearest one if none falls inside, gives:
+
+- the chance to reach operation (built = 1, withdrawn = 0, still queued = its region and stage odds; three
+  pseudo-projects at the region's rate keep a handful of projects from reading 0% or 100%), the median years to
+  operation of those built and the median network cost of their LBNL studies;
+- the same by technology and by filing period, the active queue inside the radius today, and the list of
+  projects used, which are also drawn on the map (green built, red withdrawn, grey still queued);
+- the nearest modelled substation of 100 kV or more, where the project would connect.
+
+Location alone predicts outcomes weakly: AUC ~0.60 at 5–50 miles, against 0.58 for the region alone and 0.76 for
+the model score (C33). The full **model score** for the project at that substation therefore sits underneath
+(collapsed):
 
 - **Room after the queue**: MW free, chance this size still fits, the queue ahead and its restudy risk,
   substation crowding, and queue changes since end-2025 (C31). *Watch* remembers a substation's queue in the
@@ -162,8 +172,8 @@ by the target year), then for the selected site:
 - **Large load**: peak headroom after the queue, chance the load fits, connection cost and the binding line;
   no completion odds (loads do not go through the generator queue).
 
-The project, its sites and watched substations are kept in the browser (localStorage) only. Everything
-exports to PDF.
+The project, its location and radius, and watched substations are kept in the browser (localStorage) only.
+The estimate exports to PDF.
 
 - **Similarity matching** (C28, `similarity.py`): the project is compared with all 19,761 requests filed
   2000–2019 on region, technology, size, POI voltage, location, filing year, study cost and substation

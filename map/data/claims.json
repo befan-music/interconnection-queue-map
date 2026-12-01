@@ -1,5 +1,5 @@
 {
- "generated": "2026-11-25",
+ "generated": "2026-11-30",
  "claims": [
   {
    "id": "C1",
@@ -3279,6 +3279,92 @@
     "Atlas: Score my project (cash at risk)"
    ],
    "code": "https://github.com/befan-music/interconnection-queue-map/blob/main/pipeline/applicant.py"
+  },
+  {
+   "id": "C33",
+   "title": "Estimating from past projects near a location",
+   "value": "AUC 0.60 at 10 mi vs 0.76 for the model score",
+   "statement": "The map's location estimate uses every past request within a radius of the clicked point. Scored the same way, each of 17,252 past requests that were built or withdrawn is ranked with AUC 0.60 at 10 miles (0.5 = coin flip), little better than its region alone (0.58) and well below the similarity model (0.76), which also matches technology, size, voltage, filing year and cost.",
+   "kind": "Calculation",
+   "sources": [
+    {
+     "name": "LBNL Queued Up (2026 ed.)",
+     "file": "data/raw/queues/lbnl_queued_up_thru2025.xlsx",
+     "detail": "sheet '03. Complete Queue Data', columns q_year, q_status, IA_phase_clean, type_clean, mw_1-3, region, poi_name, county",
+     "url": "https://emp.lbl.gov/sites/default/files/2026-05/LBNL_Ix_Queue_Data_File_thru2025.xlsx",
+     "retrieved": "2026-10-22"
+    },
+    {
+     "name": "Atlas similarity database",
+     "file": "map/data/comps.json",
+     "detail": "lat, lon, o, s, t, y, rg",
+     "url": null,
+     "retrieved": ""
+    }
+   ],
+   "method": [
+    "Projects: the located requests filed 2000\u20132019 of C28 (built = 1, withdrawn = 0, still in queue = its region and stage odds, C17), each at the substation it was matched to (C8).",
+    "Estimate at a point: (sum of outcomes within the radius + 3 \u00d7 the region's mean outcome) \u00f7 (projects + 3). If no project falls inside, the nearest one is used.",
+    "Validation: each past request that was built or withdrawn is estimated from the others around it, leaving out itself and its re-filings (same location, technology and filing year \u00b1 1), then ranked against its outcome (AUC).",
+    "The page also shows the median years to operation of those built and the median network cost of their LBNL cost studies, and the active queue inside the radius (not part of the estimate)."
+   ],
+   "table": {
+    "columns": [
+     "Radius",
+     "AUC",
+     "Median projects inside",
+     "None inside"
+    ],
+    "rows": [
+     [
+      "5 mi",
+      "0.603",
+      "6",
+      "20%"
+     ],
+     [
+      "10 mi",
+      "0.605",
+      "10",
+      "13%"
+     ],
+     [
+      "25 mi",
+      "0.603",
+      "27",
+      "2%"
+     ],
+     [
+      "50 mi",
+      "0.601",
+      "84",
+      "0%"
+     ],
+     [
+      "100 mi",
+      "0.584",
+      "276",
+      "0%"
+     ],
+     [
+      "Region only",
+      "0.583",
+      "\u2013",
+      "\u2013"
+     ],
+     [
+      "Similarity model (C28)",
+      "0.764",
+      "\u2013",
+      "\u2013"
+     ]
+    ]
+   },
+   "caveats": "Location alone says little about whether a project gets built: technology, size, filing year and study cost matter more (C24, C28). Requests placed by county (C8) may sit on the wrong substation. The model score is shown under the estimate for that reason.",
+   "used_in": [
+    "Atlas: location estimate (step 3)"
+   ],
+   "code": "https://github.com/befan-music/interconnection-queue-map/blob/main/pipeline/claims.py"
   }
  ]
 }
