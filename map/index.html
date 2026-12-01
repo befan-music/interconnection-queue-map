@@ -329,6 +329,22 @@ table.mini tr.on td { background: var(--panel-2); font-weight: 600; }
 details.model { border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; }
 details.model[open] { display: grid; gap: 14px; }
 details.model summary { cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--accent); }
+/* ---- applications: the bar under the title, the dialog, who else is looking ---- */
+.appbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 6px; padding: 6px 10px;
+  border: 1px solid var(--rule); border-radius: 8px; background: var(--panel-2); text-align: left; }
+.appbar:hover { border-color: var(--accent); }
+.appbar .nm b { font-weight: 600; font-size: 13px; }
+.appbar .nm small { color: var(--muted); font-size: 11.5px; }
+.appbar .go { flex: none; color: var(--accent); font-weight: 600; font-size: 12px; }
+.apps-dlg { width: min(520px, calc(100vw - 32px)); }
+.dlg-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.acct-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.signin { display: grid; gap: 8px; }
+.signin label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.signin input { border: 1px solid var(--rule); background: var(--panel-2); border-radius: 6px; padding: 8px; }
+.applist .pick small:last-child { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.peers { display: grid; gap: 6px; font-size: 12.5px; margin-top: 6px; }
+.site-head .linkbtn { margin-left: auto; }
 .print-only { display: none; }
 .loading { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--bg); }
 .loading div { display: grid; gap: 6px; justify-items: center; color: var(--muted); }
@@ -398,6 +414,7 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
 <aside class="rail" id="rail" aria-label="Project risk score">
   <div class="rail-head">
     <div class="brand"><span class="title"><h1>Interconnection <span>Headroom</span> Atlas</h1><button class="info" data-info="about" aria-label="About this map">i</button></span><button class="rail-toggle" id="railToggle" aria-expanded="true">Hide</button></div>
+    <button class="appbar" id="appBtn" aria-haspopup="dialog"><span class="nm"><b id="appName">Untitled application</b><small id="appSub">Saved in this browser</small></span><span class="go">My applications</span></button>
     <ol class="steps" id="steps">
       <li><button data-step="1"><b>1</b>Project</button></li>
       <li><button data-step="2"><b>2</b>Location</button></li>
@@ -420,7 +437,7 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
     </section>
 
     <!-- step 3: the estimate from past projects within the radius -->
-    <section class="step" data-pane="3" hidden><div id="estHead"></div><div class="sc-out" id="scoreOut" aria-live="polite"></div><div class="sc-out" id="modelOut"></div></section>
+    <section class="step" data-pane="3" hidden><div id="estHead"></div><div id="cmpOut"></div><div class="sc-out" id="scoreOut" aria-live="polite"></div><div class="sc-out" id="modelOut"></div></section>
 
     <details class="mapopts no-print">
       <summary>Map options</summary>
@@ -461,6 +478,7 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
 
 <dialog id="method" aria-labelledby="mTitle"><div class="dlg" id="methodBody"></div></dialog>
 <dialog id="claims" aria-labelledby="cTitle"><div class="dlg" id="claimsBody"></div></dialog>
+<dialog id="apps" class="apps-dlg" aria-labelledby="aTitle"><div class="dlg" id="appsBody"></div></dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js"></script>
 <script>
@@ -616,8 +634,9 @@ function addLayers() {
   map.addLayer({ id: "hl-casing", type: "line", source: "hl", layout: { "line-cap": "round" }, paint: { "line-color": tok("--panel"), "line-width": 9 } });
   map.addLayer({ id: "hl", type: "line", source: "hl", layout: { "line-cap": "round" }, paint: { "line-color": tok("--accent"), "line-width": 4.5 } });
   // the project's location: the radius circle (under the substations) and the past projects inside it (above them)
-  map.addLayer({ id: "loc-fill", type: "fill", source: "loc", paint: { "fill-color": tok("--accent"), "fill-opacity": 0.08 } });
-  map.addLayer({ id: "loc-line", type: "line", source: "loc", paint: { "line-color": tok("--accent"), "line-width": 1.6, "line-dasharray": [3, 2] } });
+  map.addLayer({ id: "loc-fill", type: "fill", source: "loc", paint: { "fill-color": tok("--accent"), "fill-opacity": ["case", ["get", "on"], 0.09, 0.035] } });
+  map.addLayer({ id: "loc-line", type: "line", source: "loc", paint: { "line-color": tok("--accent"), "line-width": ["case", ["get", "on"], 1.8, 1.1],
+    "line-opacity": ["case", ["get", "on"], 1, 0.55], "line-dasharray": [3, 2] } });
   map.addLayer({ id: "plants", type: "circle", source: "plants", layout: { visibility: "none" },
     paint: { "circle-color": ["match", ["get", "tech"], ...Object.entries(TECH_COLORS).flat(), "#8b959c"],
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, ["min", 5, ["*", 0.12, ["sqrt", ["get", "mw"]]]], 9, ["min", 16, ["*", 0.45, ["sqrt", ["get", "mw"]]]]],
@@ -807,7 +826,7 @@ function costAll(i, mw = SC.mw, km = 0) {
   return { net, poi, tie, tieM, kw: net + poi + tie, usdM: (net + poi + tie) * mw / 1000, own: SC.cost != null && !isLoad(),
     lo: poi + tie + (SC.cost != null ? net : net * q25), hi: poi + tie + (SC.cost != null ? net : net * q75) };
 }
-const siteOf = (i) => SITES.find((s) => s.bus === i) || { bus: i, km: 0 };
+const siteOf = (i) => (cur()?.bus === i ? cur() : SITES.find((s) => s.bus === i)) || { bus: i, km: 0 };
 
 function upgradeExposure(i, P) {
   // lines our model says a P MW project here would overload, priced with MISO MTEP24 unit costs
@@ -1029,14 +1048,15 @@ const binIdx = (v, bins) => { const k = bins.findIndex((b) => v <= b); return k 
 const quant = (a, q) => { const s = [...a].sort((x, y) => x - y), p = (s.length - 1) * q, lo = Math.floor(p); return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (p - lo); };
 const pctTxt = (p) => `${fmt(100 * p)}%`;
 
-// the project's location (step 2): the point clicked on the map and the radius (miles) whose past projects
-// make the estimate. SITES holds the one substation it would connect at (nearest modelled, 100 kV or more),
-// with the distance to it, for the model score and the all-in cost.
-const MI_KM = 1.609344, R_DEFAULT = 10, R_SLIDER_MAX = 200;
-const LOC = { lat: null, lon: null, label: "", r: R_DEFAULT };
-const SITES = [];
-let locMarker = null;
-const hasLoc = () => LOC.lat != null && SITES.length > 0;
+// the project's locations (step 2): every click on the map adds one (up to MAX_SITES); all share one radius (miles)
+// whose past projects make each location's estimate. Each site also holds the substation it would connect at
+// (nearest modelled, 100 kV or more) and the distance to it, for the model score and the all-in cost.
+const MI_KM = 1.609344, R_DEFAULT = 10, R_SLIDER_MAX = 200, MAX_SITES = 8;
+const LOC = { r: R_DEFAULT };
+const SITES = [];   // { id, lat, lon, label, bus, km, est, cmp, interest }
+let SEL = 0, markers = [];
+const hasLoc = () => SITES.length > 0;
+const cur = () => SITES[SEL] || SITES[0];
 
 function goStep(n) {
   if (n === 3 && !hasLoc()) n = 2;
@@ -1092,9 +1112,9 @@ function renderProjectForm() {
   };
   for (const id of ["#sName", "#sTech", "#sMw", "#sStage", "#sQy", "#sTarget", "#sCost"]) $(id)?.addEventListener("change", sync);
   $("#sMw").addEventListener("input", sync);
-  $("#sReset").onclick = () => {
-    store.del(STORE_PROJECT); Object.assign(SC, SC0); Object.assign(LOC, { lat: null, lon: null, label: "", r: R_DEFAULT });
-    SITES.length = 0; D.est = null; drawLoc(); markSel(); setLens("risk"); updateRisk(); renderProjectForm(); goStep(1);
+  $("#sReset").onclick = () => {   // clears this application's answers and locations (it stays in My applications)
+    Object.assign(SC, SC0); LOC.r = R_DEFAULT; SITES.length = 0; SEL = 0; SC.bus = null; D.siteMsg = "";
+    saveState(); appSwitched();
   };
 }
 // segmented answers (event delegation, so it survives re-rendering the form)
@@ -1107,26 +1127,287 @@ function onSeg(e) {
   saveState();
 }
 
-// ---- remembered in this browser only: the project, its sites, and watched substations ----
-const STORE_PROJECT = "atlas.project.v1", STORE_WATCH = "atlas.watch.v1";
+// ---- applications: the project (step 1) and its locations (step 2) form one application. Applications are kept in
+// this browser, and in the user's account when a database is connected (map/data/cloud.json names a Supabase
+// project set up with supabase/migrations). Watched substations stay in the browser. ----
+const STORE_APPS = "atlas.apps.v1", STORE_PROJECT_OLD = "atlas.project.v1", STORE_WATCH = "atlas.watch.v1";
 const SC0 = { ...SC };
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (err) { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (err) { /* private window: not remembered */ } },
   del(k) { try { localStorage.removeItem(k); } catch (err) { /* ignore */ } },
 };
-function saveState() {
+let APP_ID = null;   // the application being edited
+function uuid4() {
+  if (window.crypto?.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+const r3 = (v) => v == null || Number.isNaN(v) ? null : Math.round(v * 1000) / 1000;
+const UNTITLED = "Untitled application";
+function appFromState() {
+  // the same shape as the database's applications row + sites (supabase/migrations)
   const B = D.buses;
-  store.set(STORE_PROJECT, { sc: { ...SC, bus: SC.bus == null ? null : B.id[SC.bus] }, loc: { ...LOC } });
+  return { id: APP_ID, name: SC.name || UNTITLED, tech: SC.tech, mw: SC.mw, target_year: SC.target, service: SC.svc, in_queue: SC.inq,
+    stage: SC.stage, queue_year: SC.inq ? SC.qy : null, study_cost_kw: SC.cost, permits: SC.permits, opposition: SC.opposition,
+    offtake: SC.offtake, radius_mi: LOC.r, updated_at: new Date().toISOString(),
+    sites: SITES.map((s, k) => ({ id: s.id, label: s.label, lat: s.lat, lon: s.lon, bus_node: B.id[s.bus], chosen: k === SEL,
+      estimate: { nearby: r3(s.est?.P), projects: s.est?.n ?? null, model: r3(s.cmp?.P), fit: r3(s.cmp?.fit),
+        cost_kw: s.cmp ? Math.round(s.cmp.kw) : null, radius_mi: LOC.r, data: D.meta.built } })) };
+}
+function stateFromApp(a) {
+  APP_ID = a.id || uuid4();
+  const num = (v, d) => (v == null || v === "" || Number.isNaN(+v) ? d : +v);
+  Object.assign(SC, SC0, {
+    name: a.name && a.name !== UNTITLED ? a.name : "", tech: TECHS.some((t) => t[0] === a.tech) ? a.tech : SC0.tech,
+    mw: num(a.mw, SC0.mw), target: num(a.target_year, SC0.target), svc: a.service === "NRIS" ? "NRIS" : "ERIS", inq: !!a.in_queue,
+    stage: STAGES.includes(a.stage) ? a.stage : "Not filed yet", qy: num(a.queue_year, NOW_Y), cost: num(a.study_cost_kw, null),
+    permits: a.permits || SC0.permits, opposition: a.opposition || SC0.opposition, offtake: a.offtake || SC0.offtake });
+  LOC.r = num(a.radius_mi, 0) > 0 ? +a.radius_mi : R_DEFAULT;
+  SITES.length = 0; SEL = 0; D.siteMsg = "";
+  (a.sites || []).forEach((x) => {
+    const s = Number.isFinite(+x.lat) && Number.isFinite(+x.lon) ? makeSite(+x.lat, +x.lon, x.label || "", x.id) : null;
+    if (s) { SITES.push(s); if (x.chosen) SEL = SITES.length - 1; }
+  });
+  SC.bus = cur()?.bus ?? null;
+}
+const localApps = () => { const L = store.get(STORE_APPS); return L && L.apps ? L : { current: null, apps: {} }; };
+function saveState() {
+  if (!D.buses) return;
+  if (!APP_ID) APP_ID = uuid4();
+  const a = appFromState(), L = localApps();
+  L.apps[a.id] = a; L.current = a.id; store.set(STORE_APPS, L);
+  if (signedIn()) cloudSaveSoon(a);
+  renderAppBar();
 }
 function restoreState() {
-  const st = store.get(STORE_PROJECT); if (!st || !st.sc) return;
-  for (const k of Object.keys(SC0)) if (k !== "bus" && st.sc[k] !== undefined) SC[k] = st.sc[k];
-  if (!TECHS.some((t) => t[0] === SC.tech)) SC.tech = SC0.tech;
-  const l = st.loc;
-  if (l && l.r > 0) LOC.r = l.r;
-  if (l && Number.isFinite(l.lat) && Number.isFinite(l.lon)) placeAt(l.lat, l.lon, l.label || "");
+  const L = localApps();
+  if (L.current && L.apps[L.current]) { stateFromApp(L.apps[L.current]); return; }
+  const old = store.get(STORE_PROJECT_OLD);   // the single project of the previous version
+  if (old?.sc) {
+    const o = old.sc, l = old.loc || {};
+    stateFromApp({ id: uuid4(), name: o.name, tech: o.tech, mw: o.mw, target_year: o.target, service: o.svc, in_queue: o.inq, stage: o.stage,
+      queue_year: o.qy, study_cost_kw: o.cost, permits: o.permits, opposition: o.opposition, offtake: o.offtake, radius_mi: l.r,
+      sites: Number.isFinite(l.lat) ? [{ lat: l.lat, lon: l.lon, label: l.label, chosen: true }] : [] });
+    saveState(); store.del(STORE_PROJECT_OLD);
+  }
 }
+
+// ---- the account database (optional). Without data/cloud.json everything stays in this browser. ----
+const SUPABASE_JS = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js";
+const API = { mode: "local", user: null, client: null, profile: null, status: "", cloudIds: null };
+const signedIn = () => API.mode === "cloud" && !!API.user;
+function loadScript(src) {
+  return new Promise((ok, no) => document.head.appendChild(Object.assign(document.createElement("script"), { src, onload: ok, onerror: no })));
+}
+async function apiInit() {
+  try {
+    if (window.ATLAS_TEST_CLOUD) API.client = window.ATLAS_TEST_CLOUD;   // stand-in used by the headless tests
+    else {
+      const cfg = await fetch("data/cloud.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!cfg?.url || !cfg?.anon_key) return;
+      await loadScript(SUPABASE_JS);
+      API.client = window.supabase.createClient(cfg.url, cfg.anon_key);
+    }
+    API.mode = "cloud";
+    const { data } = await API.client.auth.getSession();
+    API.user = data?.session?.user ?? null;
+    API.client.auth.onAuthStateChange((_ev, session) => {
+      const was = API.user?.id; API.user = session?.user ?? null;
+      if (API.user?.id !== was) onAccount();
+    });
+    onAccount();
+  } catch (err) { API.mode = "local"; API.client = null; console.warn("Account database unavailable:", err); renderAppBar(); }
+}
+async function rpc(fn, args) {
+  const { data, error } = await API.client.rpc(fn, args);
+  if (error) throw new Error(error.message || String(error));
+  return data;
+}
+async function onAccount() {
+  API.profile = null; API.cloudIds = null;
+  if (signedIn()) {
+    try { API.profile = await rpc("get_profile"); } catch (err) { console.warn(err); }
+    saveState();          // the open application goes to the account
+    refreshInterest();
+  } else SITES.forEach((s) => { s.interest = null; });
+  renderAppBar();
+  if ($("#apps").open) renderApps();
+  if (step === 3) renderModel();
+}
+let cloudTimer = null;
+function cloudSaveSoon(a) {
+  clearTimeout(cloudTimer); API.status = "saving";
+  cloudTimer = setTimeout(async () => {
+    try { await rpc("save_application", { p: a }); API.status = "saved"; } catch (err) { API.status = "error"; console.warn(err); }
+    renderAppBar();
+  }, 1200);
+}
+function renderAppBar() {
+  const n = $("#appName"), s = $("#appSub"); if (!n) return;
+  n.textContent = SC.name || UNTITLED;
+  s.textContent = !signedIn() ? (API.mode === "cloud" ? "In this browser · sign in to keep it" : "Saved in this browser")
+    : API.status === "saving" ? "Saving…" : API.status === "error" ? "Not saved yet: will retry" : "Saved to your account";
+}
+
+// list, open, create, delete
+async function listApps() {
+  if (signedIn()) return rpc("list_applications");
+  return Object.values(localApps().apps).map((a) => ({ id: a.id, name: a.name || UNTITLED, tech: a.tech, mw: a.mw, stage: a.stage,
+    n_sites: (a.sites || []).length, updated_at: a.updated_at })).sort((x, y) => String(y.updated_at || "").localeCompare(String(x.updated_at || "")));
+}
+async function openApp(id) {
+  const a = signedIn() ? await rpc("get_application", { p_id: id }) : localApps().apps[id];
+  if (!a) return;
+  stateFromApp(a); saveState(); appSwitched();
+}
+function newApplication() {
+  APP_ID = uuid4(); Object.assign(SC, SC0); LOC.r = R_DEFAULT; SITES.length = 0; SEL = 0; SC.bus = null; D.siteMsg = "";
+  saveState(); appSwitched();
+}
+async function deleteApp(id) {
+  if (signedIn()) await rpc("delete_application", { p_id: id });
+  const L = localApps(); delete L.apps[id]; if (L.current === id) L.current = null; store.set(STORE_APPS, L);
+  if (id === APP_ID) newApplication();
+}
+function appSwitched() {
+  renderProjectForm(); updateRisk(); setLens(isLoad() ? "load" : "risk");
+  drawSites(); markSel(SC.bus); refreshInterest(); fitSites();
+  if ($("#apps").open) $("#apps").close();
+  goStep(hasLoc() ? 3 : 1);
+}
+async function importLocal(ids) {
+  const L = localApps();
+  for (const id of ids) if (L.apps[id]) await rpc("save_application", { p: L.apps[id] });
+}
+
+// "reviewed by N other applicants" (counts of 3 or more, others only) for every location's substation
+async function refreshInterest() {
+  if (!signedIn() || !SITES.length) return;
+  const nodes = [...new Set(SITES.map((s) => D.buses.id[s.bus]))];
+  try {
+    const rows = await rpc("site_interest", { p_nodes: nodes });
+    const m = new Map((rows || []).map((r) => [Number(r.bus_node), r.applicants]));
+    SITES.forEach((s) => { s.interest = m.get(D.buses.id[s.bus]) ?? 0; });
+  } catch (err) { console.warn(err); return; }
+  if (step === 3) { renderCompare(); renderModel(); }
+}
+function interestHtml(s) {
+  // the "who else is looking here" line under the nearest substation
+  const node = D.buses.id[s.bus];
+  if (API.mode !== "cloud") return "";
+  if (!API.user) return `<p class="note"><button class="linkbtn" data-open-apps="1">Sign in</button> to see how many other applicants review this substation.</p>`;
+  const n = s.interest;
+  return `<div class="peers"><span class="eyebrow-row"><span>${n >= 3 ? `Reviewed by <b>${fmt(n)}</b> other applicants in the last 12 months` : "Fewer than 3 other applicants in the last 12 months"}</span>
+      <button class="info no-print" data-info="interest" aria-label="About this count">i</button></span>
+    ${API.profile?.visible_to_peers ? `<button class="linkbtn no-print" data-peers="${node}">Applicants open to talk →</button><div id="peerList"></div>`
+      : `<button class="linkbtn no-print" data-open-apps="profile">Be visible to them →</button>`}</div>`;
+}
+async function showPeers(node, btn) {
+  const out = $("#peerList"); if (!out) return;
+  btn.disabled = true;
+  try {
+    const rows = await rpc("peers_at", { p_node: node });
+    out.innerHTML = rows?.length ? `<ul class="plist">${rows.map((p) => `<li><span class="n">${esc(p.display_name || "Unnamed")}</span>
+        <button class="linkbtn" data-intro="${esc(p.profile_id)}" data-node="${node}">Request intro</button>
+        <span class="d">${esc([p.company, ROLE_NAME[p.role]].filter(Boolean).join(" · "))}</span></li>`).join("")}</ul>`
+      : `<p class="note">No one open to talk here yet.</p>`;
+  } catch (err) { out.innerHTML = `<p class="note">${esc(err.message)}</p>`; }
+  btn.disabled = false;
+}
+async function requestIntro(btn) {
+  btn.disabled = true;
+  try { await rpc("request_intro", { p_to: btn.dataset.intro, p_node: +btn.dataset.node, p_message: null }); btn.textContent = "Requested"; }
+  catch (err) { btn.textContent = "Could not send"; btn.disabled = false; console.warn(err); }
+}
+const ROLE_NAME = { developer: "Developer", data_center: "Data center", investor: "Investor", utility: "Utility", other: "Other" };
+const subName = (node) => { const i = D.buses.idx.get(Number(node)); return i == null ? "a substation" : `${D.buses.name[i]} · ${D.buses.kvl[i]} kV`; };
+
+// the "My applications" dialog: account, applications, profile, introductions
+async function renderApps(focus = "") {
+  const el = $("#appsBody");
+  const acct = API.mode !== "cloud" ? `<div class="acct-row"><span>Saved in this browser</span><button class="info" data-info="account" aria-label="About accounts">i</button></div>`
+    : !API.user ? `<form class="signin" id="signForm"><label>Sign in to keep your applications in your account
+        <input type="email" id="signEmail" required autocomplete="email" placeholder="you@company.com"></label>
+        <button class="cta" type="submit">Email me a sign-in link</button><p class="note" id="signMsg"></p></form>`
+    : `<div class="acct-row"><span>${esc(API.user.email || "Signed in")}</span><button class="linkbtn" id="signOut">Sign out</button></div>`;
+  el.innerHTML = `<div class="dlg-head"><h2 id="aTitle">My applications</h2><button class="close" style="position:static" id="aClose" aria-label="Close">×</button></div>
+    ${acct}
+    <div class="btn-row"><span></span><button class="cta" id="appNew">New application</button></div>
+    <div id="appList"><p class="note">Loading…</p></div>
+    <div id="appProfile"></div><div id="appIntros"></div><div id="appImport"></div>`;
+  let list = [];
+  try { list = await listApps(); } catch (err) { $("#appList").innerHTML = `<p class="note">${esc(err.message)}</p>`; return; }
+  const when = (t) => t ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+  $("#appList").innerHTML = list.length ? `<ol class="sitelist applist">${list.map((a) => `<li class="${a.id === APP_ID ? "on" : ""}">
+      <button class="pick" data-app-open="${esc(a.id)}"><span class="pin-n">${esc((a.name || UNTITLED).trim()[0] || "A").toUpperCase()}</span>
+        <span class="nm"><b>${esc(a.name || UNTITLED)}</b><small>${esc(TECHS.find((t) => t[0] === a.tech)?.[1] || a.tech || "")} · ${fmt(+a.mw)} MW · ${plural(+a.n_sites || 0, "location")} · ${esc(a.stage || "")}</small></span>
+        <small>${esc(when(a.updated_at))}</small></button>
+      <button class="rm" data-app-del="${esc(a.id)}" aria-label="Delete ${esc(a.name || UNTITLED)}">×</button></li>`).join("")}</ol>`
+    : `<p class="note">No applications yet.</p>`;
+  if (!signedIn()) return;
+  // profile: name, company, and whether to be visible to applicants at the same substations
+  const p = API.profile || {};
+  $("#appProfile").innerHTML = `<details class="mapopts" id="profDet"${focus === "profile" ? " open" : ""}><summary>Your profile</summary>
+    <div class="f2"><label>Name<input type="text" id="pName" maxlength="80" value="${esc(p.display_name || "")}"></label>
+      <label>Company<input type="text" id="pCompany" maxlength="120" value="${esc(p.company || "")}"></label></div>
+    <label class="check"><input type="checkbox" id="pVisible"${p.visible_to_peers ? " checked" : ""}> Visible to applicants at the same substations
+      <button class="info" data-info="peers" aria-label="About being visible">i</button></label></details>`;
+  // introductions sent and received
+  try {
+    const intros = await rpc("my_intros");
+    if (intros?.length) $("#appIntros").innerHTML = `<div class="sec"><span class="eyebrow">Introductions</span><ul class="plist">${intros.map((r) => `<li>
+        <span class="n">${esc(r.other_name || "Applicant")}${r.other_company ? ` · ${esc(r.other_company)}` : ""}</span>
+        <span>${r.status === "pending" && r.direction === "received" ? `<button class="linkbtn" data-intro-ans="${esc(r.id)}:1">Accept</button> <button class="linkbtn" data-intro-ans="${esc(r.id)}:0">Decline</button>`
+          : r.other_email ? `<a href="mailto:${esc(r.other_email)}">${esc(r.other_email)}</a>` : esc(r.status)}</span>
+        <span class="d">${r.direction === "sent" ? "You asked" : "Asked you"} · ${esc(subName(r.bus_node))}${r.message ? ` · “${esc(r.message)}”` : ""}</span></li>`).join("")}</ul></div>`;
+  } catch (err) { console.warn(err); }
+  // applications still only in this browser
+  const ids = new Set(list.map((a) => a.id)), loc = Object.keys(localApps().apps).filter((id) => !ids.has(id));
+  if (loc.length) $("#appImport").innerHTML = `<button class="ghost" id="importLocal" data-ids="${esc(loc.join(","))}">Add ${plural(loc.length, "application")} from this browser</button>`;
+}
+function openApps(focus = "") {
+  const d = $("#apps");
+  if (!d.open) d.showModal();
+  renderApps(focus);
+}
+async function onAppsClick(e) {
+  const t = e.target;
+  if (t.closest("#aClose")) { $("#apps").close(); return; }
+  if (t.closest("#appNew")) { newApplication(); return; }
+  if (t.closest("#signOut")) { await API.client.auth.signOut(); return; }
+  const op = t.closest("[data-app-open]"); if (op) { try { await openApp(op.dataset.appOpen); } catch (err) { alertIn("#appList", err); } return; }
+  const del = t.closest("[data-app-del]");
+  if (del) {   // two clicks: the first asks
+    if (!del.dataset.armed) { del.dataset.armed = "1"; del.textContent = "Delete?"; setTimeout(() => { delete del.dataset.armed; del.textContent = "×"; }, 3000); return; }
+    try { await deleteApp(del.dataset.appDel); } catch (err) { alertIn("#appList", err); }
+    if ($("#apps").open) renderApps(); return;
+  }
+  const ans = t.closest("[data-intro-ans]");
+  if (ans) { const [id, yes] = ans.dataset.introAns.split(":"); try { await rpc("answer_intro", { p_id: id, p_accept: yes === "1" }); } catch (err) { console.warn(err); } renderApps(); return; }
+  const imp = t.closest("#importLocal");
+  if (imp) { imp.disabled = true; try { await importLocal(imp.dataset.ids.split(",")); } catch (err) { console.warn(err); } renderApps(); }
+}
+function alertIn(sel, err) { const el = $(sel); if (el) el.insertAdjacentHTML("afterbegin", `<p class="note">${esc(err.message || String(err))}</p>`); }
+async function onAppsSubmit(e) {
+  if (!e.target.closest("#signForm")) return;
+  e.preventDefault();
+  const email = $("#signEmail").value.trim(), msg = $("#signMsg");
+  try {
+    const { error } = await API.client.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) throw error;
+    msg.textContent = `Sign-in link sent to ${email}.`;
+  } catch (err) { msg.textContent = err.message || String(err); }
+}
+async function onAppsChange(e) {
+  if (!e.target.closest("#profDet")) return;
+  try {
+    API.profile = await rpc("save_profile", { p: { display_name: $("#pName").value, company: $("#pCompany").value, visible_to_peers: $("#pVisible").checked } });
+  } catch (err) { console.warn(err); }
+  if (step === 3) renderModel();
+}
+
 function busUids(i) { return (D.buses.proj.get(D.buses.id[i]) || []).map((k) => D.queue.uid[k]); }
 function changesAt(i) {
   // new filings dated this year or later, requests that left since LBNL's end-2025 snapshot, and changes since watching
@@ -1143,9 +1424,9 @@ function toggleWatch(i) {
   store.set(STORE_WATCH, w);
 }
 
-// step 2: the location. A click anywhere on the map places the project; every past request within the radius
-// (default 10 miles, any size) makes the estimate in step 3, or the nearest one if none falls inside.
-// The project would connect at the nearest modelled substation of 100 kV or more.
+// step 2: the locations. Every click on the map adds one (up to MAX_SITES); every past request within the radius
+// (default 10 miles, any size, the same for all locations so they compare fairly) makes its estimate in step 3,
+// or the nearest one if none falls inside. Each location connects at the nearest modelled substation of 100 kV or more.
 function nearestBus(lat, lon) {
   const B = D.buses, R = D.risk, cos = Math.cos(lat * Math.PI / 180);
   let best = -1, bd = Infinity;
@@ -1160,7 +1441,7 @@ function kmBetween(la1, lo1, la2, lo2) {   // great-circle distance (haversine)
   const r = Math.PI / 180, a = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2;
   return 12742 * Math.asin(Math.min(1, Math.sqrt(a)));
 }
-function nearestPlace(lat, lon) {   // the closest town (Census gazetteer) to label the clicked point
+function nearestPlace(lat, lon) {   // the closest town (Census gazetteer) to label a clicked point
   const P = D.places; if (!P || !P.n.length) return "";
   let best = -1, bd = Infinity;
   for (let k = 0; k < P.n.length; k++) {
@@ -1170,29 +1451,45 @@ function nearestPlace(lat, lon) {   // the closest town (Census gazetteer) to la
   }
   return best < 0 ? "" : `${P.n[best]}, ${P.s[best]}`;
 }
-function placeAt(lat, lon, label) {
-  // set the location without moving the map: nearest substation, estimate, circle
-  const n = nearestBus(lat, lon); if (!n) return false;
-  Object.assign(LOC, { lat, lon, label });
-  SITES.length = 0; SITES.push({ bus: n.i, from: label || "your point", km: n.km, lat, lon });
-  SC.bus = n.i;
-  computeEstimate();
-  return true;
+function makeSite(lat, lon, label, id = null) {
+  const n = nearestBus(lat, lon); if (!n) return null;
+  const s = { id: id || uuid4(), lat, lon, label, bus: n.i, km: n.km, est: null, cmp: null, interest: null };
+  s.est = computeEstimate(s);
+  return s;
 }
-async function setLocation(lat, lon) {
+async function addSite(lat, lon) {
+  D.siteMsg = "";
+  if (SITES.length >= MAX_SITES) { D.siteMsg = `Up to ${MAX_SITES} locations: remove one to add another.`; goStep(hasLoc() ? 3 : 2); return; }
   await loadPlaces();
-  if (!placeAt(lat, lon, nearestPlace(lat, lon))) return;
-  saveState(); drawLoc(); markSel(SC.bus);
+  const s = makeSite(lat, lon, nearestPlace(lat, lon)); if (!s) return;
+  SITES.push(s); SEL = SITES.length - 1;
+  sitesChanged();
+}
+function removeSite(k) {
+  SITES.splice(k, 1); D.siteMsg = "";
+  if (SEL >= SITES.length) SEL = Math.max(0, SITES.length - 1); else if (k < SEL) SEL--;
+  sitesChanged();
+}
+function selectSite(k) {
+  if (!SITES[k]) return;
+  SEL = k; SC.bus = cur().bus;
+  drawSites(); markSel(SC.bus); saveState();
   if (!$("#insp").hidden) showBus(SC.bus);
-  goStep(3);
+  if (step === 3) renderEstimate(); else renderLocSummary();
+}
+function sitesChanged() {
+  SC.bus = cur()?.bus ?? null;
+  drawSites(); markSel(SC.bus); saveState(); refreshInterest();
+  if (hasLoc() && !$("#insp").hidden) showBus(SC.bus);
+  goStep(hasLoc() ? 3 : 2);
 }
 function setRadius(v, src) {
   if (!(v > 0)) return;
   LOC.r = v;
   document.querySelectorAll("[data-rad]").forEach((x) => { if (x !== src) x.value = x.dataset.rad === "range" ? Math.min(R_SLIDER_MAX, Math.max(1, Math.round(v))) : +v.toFixed(1); });
-  if (!hasLoc()) { saveState(); return; }
-  computeEstimate(); drawLoc(); saveState();
-  if (step === 3) renderEstimateBody(); else renderLocSummary();
+  SITES.forEach((s) => { s.est = computeEstimate(s); });
+  drawSites(); saveState();
+  if (step === 3) { renderCompare(); renderEstimateBody(); } else renderLocSummary();
 }
 function circleGeom(lat, lon, miles) {
   const d = miles * MI_KM / 6371, la = lat * Math.PI / 180, lo = lon * Math.PI / 180, pts = [];
@@ -1204,26 +1501,33 @@ function circleGeom(lat, lon, miles) {
   }
   return { type: "Polygon", coordinates: [pts] };
 }
-function drawLoc() {
-  const empty = { type: "FeatureCollection", features: [] };
+function drawSites() {
+  // a circle per location (the selected one stronger), numbered pins, and the past projects of the selected one
   if (!map || !map.getSource("loc")) return;
-  if (!hasLoc()) { map.getSource("loc").setData(empty); map.getSource("locpts").setData(empty); locMarker?.remove(); locMarker = null; return; }
-  const C = D.comps;
-  map.getSource("loc").setData({ type: "Feature", geometry: circleGeom(LOC.lat, LOC.lon, LOC.r), properties: {} });
-  map.getSource("locpts").setData({ type: "FeatureCollection", features: (D.est?.used || []).map(({ k, d }) =>
+  const C = D.comps, s0 = cur();
+  map.getSource("loc").setData({ type: "FeatureCollection", features: SITES.map((s, k) =>
+    ({ type: "Feature", geometry: circleGeom(s.lat, s.lon, LOC.r), properties: { on: k === SEL } })) });
+  map.getSource("locpts").setData({ type: "FeatureCollection", features: (s0?.est?.used || []).map(({ k, d }) =>
     ({ type: "Feature", geometry: { type: "Point", coordinates: [C.lon[k], C.lat[k]] }, properties: { k, s: C.s[k], d } })) });
-  if (!locMarker) locMarker = new maplibregl.Marker({ element: Object.assign(document.createElement("div"), { className: "locpin" }) });
-  locMarker.setLngLat([LOC.lon, LOC.lat]).addTo(map);
+  markers.forEach((m) => m.remove());
+  markers = SITES.map((s, k) => {
+    const el = Object.assign(document.createElement("button"), { className: `mpin${k === SEL ? " on" : ""}`, textContent: String(k + 1) });
+    el.setAttribute("aria-label", `Location ${k + 1}${s.label ? `, near ${s.label}` : ""}`);
+    // a pin selects its location; keep the event from the map, where a click adds a new one
+    for (const ev of ["mousedown", "mouseup", "touchstart", "touchend", "dblclick"]) el.addEventListener(ev, (e) => e.stopPropagation());
+    el.addEventListener("click", (e) => { e.stopPropagation(); selectSite(k); });
+    return new maplibregl.Marker({ element: el }).setLngLat([s.lon, s.lat]).addTo(map);
+  });
 }
-function fitLoc() {
+function fitSites() {
   if (!hasLoc()) return;
-  const ring = circleGeom(LOC.lat, LOC.lon, LOC.r).coordinates[0], lons = ring.map((p) => p[0]), lats = ring.map((p) => p[1]);
+  const pts = SITES.flatMap((s) => circleGeom(s.lat, s.lon, LOC.r).coordinates[0]), lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
   const wide = innerWidth > 760;
   map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
     { padding: { top: 40, bottom: wide ? 60 : innerHeight * 0.45, left: wide ? 420 : 30, right: wide ? 60 : 30 }, maxZoom: 11, duration: 600 });
 }
 
-// the estimate: every located past request (filed 2000-2019, LBNL) within the radius
+// the estimate for one location: every located past request (filed 2000-2019, LBNL) within the radius
 function regionRate(name) {   // mean outcome of all past requests in the region: the prior for few projects
   const C = D.comps, r = C.regions.indexOf(name);
   D.regRate = D.regRate || {};
@@ -1234,19 +1538,19 @@ function regionRate(name) {   // mean outcome of all past requests in the region
   }
   return D.regRate[name];
 }
-function computeEstimate() {
+function computeEstimate(site) {
   const C = D.comps, B = D.buses, Q = D.queue, used = [];
   let near = null;
   for (let k = 0; k < C.y.length; k++) {
     if (C.lat[k] == null) continue;
-    const d = kmBetween(LOC.lat, LOC.lon, C.lat[k], C.lon[k]) / MI_KM;
+    const d = kmBetween(site.lat, site.lon, C.lat[k], C.lon[k]) / MI_KM;
     if (d <= LOC.r) used.push({ k, d });
     if (!near || d < near.d) near = { k, d };
   }
   const fallback = !used.length && !!near;
   if (fallback) used.push(near);
   used.sort((a, b) => a.d - b.d);
-  const reg = D.risk.regions[D.risk.rg[SC.bus]], p0 = regionRate(reg), M = D.score.knn.m;
+  const reg = D.risk.regions[D.risk.rg[site.bus]], p0 = regionRate(reg), M = D.score.knn.m;
   const n = used.length, sum = used.reduce((s, u) => s + C.o[u.k], 0), cnt = [0, 0, 0];
   used.forEach((u) => cnt[C.s[u.k]]++);
   const yrsOf = (ks) => ks.filter((k) => C.s[k] === 1 && C.yr[k] != null).map((k) => C.yr[k]);
@@ -1263,23 +1567,26 @@ function computeEstimate() {
   const q = { n: 0, mw: 0, ph: {} };
   Q.node.forEach((_, k) => {
     const i = D.qbus[k]; if (i == null) return;
-    if (kmBetween(LOC.lat, LOC.lon, B.lat[i], B.lon[i]) / MI_KM <= LOC.r) { q.n++; q.mw += Q.mw[k]; q.ph[Q.phase[k]] = (q.ph[Q.phase[k]] || 0) + Q.mw[k]; }
+    if (kmBetween(site.lat, site.lon, B.lat[i], B.lon[i]) / MI_KM <= LOC.r) { q.n++; q.mw += Q.mw[k]; q.ph[Q.phase[k]] = (q.ph[Q.phase[k]] || 0) + Q.mw[k]; }
   });
-  D.est = { used, fallback, n, cnt, P: (sum + M * p0) / (n + M), p0, reg, yrs: yrsOf(ks),
+  return { used, fallback, n, cnt, P: (sum + M * p0) / (n + M), p0, reg, yrs: yrsOf(ks),
     cost: ks.filter((k) => C.cost[k] != null).map((k) => C.cost[k]), mw: quant(ks.map((k) => C.mw[k]), 0.5), byTech, byEra, q };
 }
 
 function radiusCtl() {
-  return `<div class="radius no-print"><span class="eyebrow">Radius</span>
+  return `<div class="radius no-print"><span class="eyebrow">Radius${SITES.length > 1 ? " · all locations" : ""}</span>
     <input type="range" data-rad="range" min="1" max="${R_SLIDER_MAX}" step="1" value="${Math.min(R_SLIDER_MAX, Math.max(1, Math.round(LOC.r)))}" aria-label="Radius in miles">
     <label class="radn"><input type="number" data-rad="num" min="0.5" step="any" value="${+LOC.r.toFixed(1)}" aria-label="Radius in miles">mi</label></div>`;
 }
 function renderLocStep() { $("#locCtl").innerHTML = radiusCtl(); renderLocSummary(); }
 function renderLocSummary() {
-  const E = D.est;
-  $("#siteList").innerHTML = hasLoc() && E ? `<div class="locsum"><b>${LOC.label ? `Near ${esc(LOC.label)}` : "Your point"}</b>
-    <small>${E.fallback ? `no past project within ${fmtMi(LOC.r)} mi · nearest ${fmt(E.used[0].d, 1)} mi away` : `${plural(E.n, "past project")} within ${fmtMi(LOC.r)} mi`}</small></div>
-    <button class="cta" data-goto="3">See estimate →</button>` : "";
+  const R = fmtMi(LOC.r);
+  $("#siteList").innerHTML = (SITES.length ? `<ol class="sitelist">${SITES.map((s, k) => `<li class="${k === SEL ? "on" : ""}">
+      <button class="pick" data-sel="${k}"><span class="pin-n">${k + 1}</span><span class="nm"><b>${s.label ? esc(s.label) : "Your point"}</b>
+        <small>${s.est.fallback ? `nearest past project ${fmt(s.est.used[0].d, 1)} mi away` : `${plural(s.est.n, "past project")} within ${R} mi`}</small></span><span></span></button>
+      <button class="rm" data-rmsite="${k}" aria-label="Remove location ${k + 1}">×</button></li>`).join("")}</ol>` : "")
+    + (D.siteMsg ? `<p class="note">${esc(D.siteMsg)}</p>` : "")
+    + (SITES.length ? `<button class="cta" data-goto="3">${SITES.length > 1 ? `Compare ${SITES.length} locations →` : "See estimate →"}</button>` : "");
 }
 const bandOf = (p) => p >= 0.4 ? "--good" : p >= 0.2 ? "--warn" : "--bad";
 const fitBand = (p) => p >= 0.7 ? "--good" : p >= 0.4 ? "--warn" : "--bad";
@@ -1301,11 +1608,10 @@ function searchHits(text) {
   return out;
 }
 function pickHit(h) {
-  // search only moves the map; the location is set by clicking it
+  // search only moves the map; a location is added by clicking it
   $("#results").hidden = true; $("#q").value = "";
   map.flyTo({ center: [h.lon, h.lat], zoom: 9, duration: 700 });
 }
-
 
 // ---- similarity matching (same distance as pipeline/similarity.py; keep the two in sync) ----
 // The project is compared with every past request that was built or withdrawn; the K most similar
@@ -1547,29 +1853,67 @@ function btnRow(i) {
     <button class="ghost" data-watch="${i}" aria-pressed="${w}">${w ? "Watching" : "Watch"}</button><button class="cta" id="sPrint">Export PDF</button></div>`;
 }
 function printInputs(i, reg) {
-  const B = D.buses, load = isLoad();
-  const rows = [["Location", `${LOC.label ? `near ${LOC.label} · ` : ""}${LOC.lat.toFixed(3)}, ${LOC.lon.toFixed(3)} · radius ${fmtMi(LOC.r)} mi`],
+  const B = D.buses, load = isLoad(), s = cur();
+  const rows = [["Location", `${s.label ? `near ${s.label} · ` : ""}${s.lat.toFixed(3)}, ${s.lon.toFixed(3)} · radius ${fmtMi(LOC.r)} mi`],
     ["Nearest substation", `${B.name[i]} (${B.kvl[i]} kV, ${reg})`], ["Technology · size", `${SC.tech} · ${fmt(SC.mw)} MW`], ["Target online", SC.target],
     ...(load ? [] : [["Service", SC.svc], ["Stage · in queue since", SC.inq ? `${SC.stage} · ${SC.qy}` : "Not filed yet"],
       ["Study cost", SC.cost != null ? `$${fmt(SC.cost)}/kW` : "unknown"], ...SEGS.map(([k, lab]) => [lab, SC[k]])])];
   return `<dl class="kv print-only">${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>`;
 }
 
-// step 3: the estimate from every past project within the radius, then the nearest substation and the model score
+// step 3: the locations compared, the recommended one marked; then for the selected location the estimate from past
+// projects within the radius, its nearest substation (who else is looking there) and the model score
 const OUTCOME = [`<b style="color:var(--bad)">Withdrawn</b>`, `<b style="color:var(--good)">Built</b>`, `<b>Still in queue</b>`];
 const LIST_MAX = 300;
-function renderEstimate() {
-  if (!hasLoc()) return;
-  $("#estHead").innerHTML = `<div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="estimate" aria-label="How the estimate is built">i</button></span>
-      <small>${LOC.label ? `Near ${esc(LOC.label)} · ` : ""}${LOC.lat.toFixed(3)}, ${LOC.lon.toFixed(3)}</small>
-      <small class="print-only">Interconnection Headroom Atlas · ${NOW.toISOString().slice(0, 10)} · radius ${fmtMi(LOC.r)} mi</small></div>${radiusCtl()}`;
-  renderEstimateBody();
-  renderModel();
-}
 const fmtMi = (r) => Number.isInteger(+r.toFixed(1)) ? fmt(r) : fmt(r, 1);
 const plural = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+const cmpSig = () => JSON.stringify([SC.tech, SC.mw, SC.stage, SC.qy, SC.cost, SC.svc, SC.inq, SC.permits, SC.opposition, SC.offtake]);
+function siteCmp(s) {
+  // model chance, fit after the queue and all-in $/kW at the location's substation (cached until the project changes)
+  const sig = cmpSig();
+  if (s.cmp?.sig !== sig) {
+    s.cmp = { sig, P: isLoad() ? null : scoreCalc(s.bus, false).P, fit: fitOf(s.bus), kw: costAll(s.bus, SC.mw, s.km).kw, room: roomOf(s.bus) };
+  }
+  return s.cmp;
+}
+function bestSite() {
+  // recommended: highest model chance x chance it still fits (large load: fit), lower all-in $/kW on ties
+  if (SITES.length < 2) return -1;
+  let best = -1, bv = -Infinity;
+  SITES.forEach((s, k) => {
+    const c = siteCmp(s), v = (isLoad() ? (c.fit ?? 0) : c.P * (c.fit ?? 0)) - c.kw / 1e7;
+    if (v > bv) { bv = v; best = k; }
+  });
+  return best;
+}
+const siteName = (s) => s.label || `${s.lat.toFixed(2)}, ${s.lon.toFixed(2)}`;
+function renderEstimate() {
+  if (!hasLoc()) return;
+  const techName = TECHS.find((x) => x[0] === SC.tech)[1];
+  $("#estHead").innerHTML = `<div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="estimate" aria-label="How the estimate is built">i</button></span>
+      <small>${esc(techName)} · ${fmt(SC.mw)} MW · ${plural(SITES.length, "location")}</small>
+      <small class="print-only">Interconnection Headroom Atlas · ${NOW.toISOString().slice(0, 10)} · radius ${fmtMi(LOC.r)} mi</small></div>
+    ${radiusCtl()}${D.siteMsg ? `<p class="note">${esc(D.siteMsg)}</p>` : ""}`;
+  renderCompare(); renderEstimateBody(); renderModel();
+}
+function renderCompare() {
+  const el = $("#cmpOut");
+  if (SITES.length < 2) { el.innerHTML = ""; return; }
+  const B = D.buses, load = isLoad(), best = bestSite();
+  const head = load ? ["Fits", "MW free", "$/kW"] : ["Nearby", "Model", "Fits", "$/kW"];
+  const fitTd = (c) => `<span style="color:var(${fitBand(c.fit ?? 0)})">${c.fit == null ? "–" : pctTxt(c.fit)}</span>`;
+  el.innerHTML = `<div class="sec"><div class="eyebrow-row"><span class="eyebrow">Compare locations</span><button class="info no-print" data-info="compare" aria-label="How locations are compared">i</button></div>
+    <table class="cmp c${head.length + 1}"><thead><tr><th>Location</th>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${SITES.map((s, k) => {
+      const c = siteCmp(s);
+      const cells = load ? [fitTd(c), mw(c.room), `$${fmt(c.kw)}`]
+        : [`<span style="color:var(${bandOf(s.est.P)})">${pctTxt(s.est.P)}</span>`, `<b style="color:var(${bandOf(c.P)})">${pctTxt(c.P)}</b>`, fitTd(c), `$${fmt(c.kw)}`];
+      return `<tr data-sel="${k}" class="${k === SEL ? "on" : ""}"><td><span class="pin-n">${k + 1}</span><span class="nm"><b>${esc(siteName(s))}${k === best ? " ★" : ""}</b>
+        <small>${esc(B.kvl[s.bus])} kV${s.interest >= 3 ? ` · ${fmt(s.interest)} reviewing` : ""}</small></span></td>${cells.map((x) => `<td class="num">${x}</td>`).join("")}</tr>`;
+    }).join("")}</tbody></table>${best >= 0 ? `<p class="note">★ Recommended: location ${best + 1}</p>` : ""}</div>`;
+}
 function renderEstimateBody() {
-  const E = D.est, C = D.comps; if (!E) return;
+  const s = cur(), E = s?.est, C = D.comps; if (!E) return;
+  const k = SEL, best = bestSite();
   const q3 = (a, d = 0, pre = "") => a.length ? [quant(a, 0.25), quant(a, 0.5), quant(a, 0.75)].map((v) => `${pre}${fmt(v, d)}`) : null;
   const yrs = q3(E.yrs, 1), cost = q3(E.cost, 0, "$"), R = fmtMi(LOC.r);
   // a range only from three values up
@@ -1577,6 +1921,8 @@ function renderEstimateBody() {
   const ph = PHASES.map(([, n, t]) => ({ n, t, v: E.q.ph[n] || 0 })).filter((x) => x.v > 0);
   const shown = E.used.slice(0, LIST_MAX);
   $("#scoreOut").innerHTML = `
+    <div class="site-head"><span class="pin-n">${k + 1}</span><span class="nm"><b>${s.label ? `Near ${esc(s.label)}` : "Your point"}${k === best ? " ★" : ""}</b>
+      <small>${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}${k === best ? " · recommended" : ""}</small></span><button class="linkbtn no-print" data-rmsite="${k}">Remove</button></div>
     <div class="sc-top" style="--c:var(${bandOf(E.P)})"><div class="sc-p">${fmt(100 * E.P)}<small>%</small></div>
       <div><div class="lab">chance to reach operation</div>
         <div class="exp">${E.fallback ? `No past project within ${R} mi: the nearest one is used (${fmt(E.used[0].d, 1)} mi away)`
@@ -1595,20 +1941,22 @@ function renderEstimateBody() {
         <td>${esc(x.name)}</td><td class="num">${fmt(x.n)}</td><td class="num">${x.rate == null ? "–" : pctTxt(x.rate)}</td></tr>`).join("")}</tbody></table></div>
     <div class="sec"><div class="eyebrow-row"><span class="eyebrow">In the queue here today · ${plural(E.q.n, "request")} · ${fmt(E.q.mw / 1000, 1)} GW</span><button class="info no-print" data-info="queuehere" aria-label="About the queue here">i</button></div>
       ${ph.length ? `<div class="bar">${ph.map((x) => `<span style="width:${100 * x.v / E.q.mw}%;background:var(${x.t})" title="${esc(x.n)}"></span>`).join("")}</div>
-      <div class="bar-key">${ph.map((x) => `<span><i class="dot" style="background:var(${x.t})"></i> ${esc(x.n)} ${fmt(x.v)} MW</span>`).join("")}</div>` : `<p class="note">No active requests within ${fmtMi(LOC.r)} mi.</p>`}</div>
+      <div class="bar-key">${ph.map((x) => `<span><i class="dot" style="background:var(${x.t})"></i> ${esc(x.n)} ${fmt(x.v)} MW</span>`).join("")}</div>` : `<p class="note">No active requests within ${R} mi.</p>`}</div>
     <div class="sec"><div class="eyebrow-row"><span class="eyebrow">Projects used · ${fmt(E.n)}</span><button class="info no-print" data-info="used" aria-label="About the projects used">i</button></div>
-      <ul class="plist">${shown.map(({ k, d }) => `<li><span class="n">${esc(C.name[k] || C.poi[k] || "Unnamed request")}</span><span class="num">${fmt(d, 1)} mi</span>
-        <span class="d">${esc(C.techs[C.t[k]])} · ${fmt(C.mw[k])} MW · filed ${C.y[k]} · ${esc(C.st[k] || "")}${C.cost[k] != null ? ` · $${fmt(C.cost[k])}/kW` : ""} · ${OUTCOME[C.s[k]]}${C.s[k] === 1 && C.yr[k] != null ? ` in ${fmt(C.yr[k], 1)} yrs` : ""}</span></li>`).join("")}</ul>
+      <ul class="plist">${shown.map(({ k: c, d }) => `<li><span class="n">${esc(C.name[c] || C.poi[c] || "Unnamed request")}</span><span class="num">${fmt(d, 1)} mi</span>
+        <span class="d">${esc(C.techs[C.t[c]])} · ${fmt(C.mw[c])} MW · filed ${C.y[c]} · ${esc(C.st[c] || "")}${C.cost[c] != null ? ` · $${fmt(C.cost[c])}/kW` : ""} · ${OUTCOME[C.s[c]]}${C.s[c] === 1 && C.yr[c] != null ? ` in ${fmt(C.yr[c], 1)} yrs` : ""}</span></li>`).join("")}</ul>
       ${E.n > LIST_MAX ? `<p class="note">Closest ${LIST_MAX} shown of ${fmt(E.n)}; all ${fmt(E.n)} are in the estimate.</p>` : ""}</div>`;
 }
 function renderModel() {
-  // where the project would connect, and the full model score for it there (opened on demand: it is slower)
-  const B = D.buses, i = SC.bus, site = SITES[0], f = fitOf(i), reg = D.risk.regions[D.risk.rg[i]];
+  // where the selected location would connect, who else is looking there, and the full model score (computed on open)
+  if (!hasLoc()) return;
+  const B = D.buses, s = cur(), i = s.bus, f = fitOf(i), reg = D.risk.regions[D.risk.rg[i]];
   $("#modelOut").innerHTML = `
     <div class="sec"><div class="eyebrow-row"><span class="eyebrow">Nearest substation</span><button class="info no-print" data-info="nearest" aria-label="About the nearest substation">i</button></div>
       <button class="constraint" data-details="${i}"><b>${esc(B.name[i])} · ${esc(B.kvl[i])} kV</b>
-        <small>${fmt(site.km / MI_KM, 1)} mi from your point · ${esc(reg)}</small>
-        <small>${mw(roomOf(i))} MW free${isLoad() ? " at peak" : ""} after the queue · your ${fmt(SC.mw)} MW fits ${f == null ? "–" : pctTxt(f)} →</small></button></div>
+        <small>${fmt(s.km / MI_KM, 1)} mi from the location · ${esc(reg)}</small>
+        <small>${mw(roomOf(i))} MW free${isLoad() ? " at peak" : ""} after the queue · your ${fmt(SC.mw)} MW fits ${f == null ? "–" : pctTxt(f)} →</small></button>
+      ${interestHtml(s)}</div>
     <details class="model no-print" id="modelDet"><summary>Model score for your ${esc(TECHS.find((x) => x[0] === SC.tech)[1].toLowerCase())} project at ${esc(B.name[i])}</summary><div id="modelBody" class="sc-out"></div></details>
     ${printInputs(i, reg)}
     ${btnRow(i)}`;
@@ -1694,7 +2042,11 @@ const INFO = {
   lens: () => `<p>${LENS_INTRO[lens]()}</p><ul>${lens === "risk"
     ? "<li><b>A</b> risk index under 25 (lowest)</li><li><b>B</b> 25–40</li><li><b>C</b> 40–55</li><li><b>D</b> 55–70</li><li><b>E</b> 70 or more (highest)</li>"
     : LENS[lens].legend.filter((l) => l[2]).map(([, k, d]) => `<li><b>${esc(k)}</b>: ${esc(d)}</li>`).join("")}</ul>`,
-  location: `<p>Click anywhere on the map where your project would be. Every past interconnection request within the radius becomes the estimate for your project; if none falls inside, the nearest one is used.</p><p>The radius starts at ${R_DEFAULT} miles: drag the slider or type any size. Click again to move the location. "Go to" only moves the map.</p>`,
+  location: `<p>Click the map where your project could go. Each click adds a location (up to ${MAX_SITES}); compare them in step 3 and pick the best. Every past interconnection request within the radius becomes that location's estimate; if none falls inside, the nearest one is used.</p><p>The radius starts at ${R_DEFAULT} miles and applies to every location, so they compare fairly: drag the slider or type any size. Click a numbered pin to select it. "Go to" only moves the map.</p>`,
+  compare: () => `<p><b>Nearby</b>: share of past projects within the radius that reached operation. <b>Model</b>: the model score for your project at the nearest substation (matches technology, size, voltage, year and cost; ranks outcomes better, C33). <b>Fits</b>: chance your project still fits after the queue there. <b>$/kW</b>: all-in cost.</p><p><b>★ Recommended</b>: highest model chance × chance it fits${isLoad() ? " (large load: highest chance it fits)" : ""}; lower $/kW breaks ties.</p>`,
+  account: () => `<p>Your applications are saved in this browser.${API.mode === "cloud" ? " Sign in to keep them in your account and open them anywhere." : " Accounts appear once the atlas's database is connected."}</p>`,
+  interest: `<p>Other applicants who saved a location at this substation in an application in the last 12 months, each counted once. Counts below 3 are not shown, so no one can be singled out. Who they are stays private unless they choose to be visible.</p>`,
+  peers: `<p>Off by default. When on, applicants who are also visible and saved a location at the same substation see your name and company and can ask for an introduction. Your email is shared only if you accept. Use it to find partners: share a costly upgrade, a study, or a line.</p>`,
   estimate: () => `<p><b>Projects used</b>: every interconnection request filed 2000–2019 (LBNL) located within the radius, whatever its technology or size.</p>
     <p><b>Chance</b> = (built + still-in-queue requests counted at their region and stage odds) ÷ projects, with ${D.score.knn.m} extra projects at the region's rate so that a handful of projects leans toward it. Built = reached commercial operation.</p>
     <p><b>Time</b>: median years from request to operation of those built. <b>Network upgrades</b>: median of their LBNL cost studies.</p>
@@ -1787,7 +2139,12 @@ function wire() {
   $("#projForm").addEventListener("click", onSeg);
   // radius: slider and number stay in sync; the estimate follows while dragging, the map zooms to it after
   $("#rail").addEventListener("input", (e) => { const r = e.target.closest("[data-rad]"); if (r) setRadius(+r.value, r); });
-  $("#rail").addEventListener("change", (e) => { if (e.target.closest("[data-rad]")) fitLoc(); });
+  $("#rail").addEventListener("change", (e) => { if (e.target.closest("[data-rad]")) fitSites(); });
+  // My applications
+  $("#appBtn").onclick = () => openApps();
+  $("#appsBody").addEventListener("click", onAppsClick);
+  $("#appsBody").addEventListener("submit", onAppsSubmit);
+  $("#appsBody").addEventListener("change", onAppsChange);
   $("#openMethod").onclick = () => $("#method").showModal();
   $("#openClaims").onclick = () => $("#claims").showModal();
   addEventListener("hashchange", openClaimFromHash);
@@ -1805,7 +2162,12 @@ function wire() {
     const cl = e.target.closest("[data-claim]");
     if (cl) { hideInfo(); document.querySelectorAll("dialog[open]").forEach((d) => d.close()); location.hash = cl.dataset.claim; openClaimFromHash(); return; }
     const st = e.target.closest("[data-step], [data-goto]"); if (st) { goStep(+(st.dataset.step || st.dataset.goto)); return; }
-    const sc = e.target.closest("[data-score]"); if (sc) { const i = +sc.dataset.score; setLocation(D.buses.lat[i], D.buses.lon[i]); if (innerWidth <= 760) closeInspector(); return; }
+    const sc = e.target.closest("[data-score]"); if (sc) { const i = +sc.dataset.score; addSite(D.buses.lat[i], D.buses.lon[i]); if (innerWidth <= 760) closeInspector(); return; }
+    const se = e.target.closest("[data-sel]"); if (se) { selectSite(+se.dataset.sel); return; }
+    const rs = e.target.closest("[data-rmsite]"); if (rs) { removeSite(+rs.dataset.rmsite); return; }
+    const pe = e.target.closest("[data-peers]"); if (pe) { showPeers(+pe.dataset.peers, pe); return; }
+    const it = e.target.closest("[data-intro]"); if (it) { requestIntro(it); return; }
+    const oa = e.target.closest("[data-open-apps]"); if (oa) { openApps(oa.dataset.openApps); return; }
     const dt = e.target.closest("[data-details]"); if (dt) { flyToBus(+dt.dataset.details); showBus(+dt.dataset.details); return; }
     const wt = e.target.closest("[data-watch]"); if (wt) { toggleWatch(+wt.dataset.watch); const w = changesAt(+wt.dataset.watch).watched; wt.setAttribute("aria-pressed", String(w)); wt.textContent = w ? "Watching" : "Watch"; return; }
     const hit = e.target.closest("[data-hit]"); if (hit) { pickHit(D.hits[+hit.dataset.hit]); return; }
@@ -1847,7 +2209,7 @@ function wire() {
   });
   map.on("mouseout", () => { tip.hidden = true; });
   // a click anywhere on the map places the project there (substations, lines and past projects included)
-  map.on("click", (e) => { setLocation(e.lngLat.lat, e.lngLat.lng); });
+  map.on("click", (e) => { addSite(e.lngLat.lat, e.lngLat.lng); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#insp").hidden) closeInspector(); });
   const mq = matchMedia("(prefers-color-scheme: dark)"); mq.addEventListener?.("change", restyle);
   new MutationObserver(restyle).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -1874,7 +2236,8 @@ async function main() {
   map.on("load", () => {
     addLayers(); wire(); renderProjectForm(); renderMethod(); renderClaims();
     if (isLoad()) setLens("load"); else renderKey();
-    if (hasLoc()) { drawLoc(); markSel(SC.bus); }
+    if (hasLoc()) { drawSites(); markSel(SC.bus); }
+    renderAppBar(); apiInit();
     goStep(hasLoc() ? 3 : 1); openClaimFromHash();
     $("#loading").hidden = true;
     // the intro stays until its call to action: the map is blurred behind it and the panel hidden

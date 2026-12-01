@@ -34,16 +34,26 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   "i" buttons (`<button class="info" data-info="key">`, text in the `INFO` object in `index.html`).
   The page opens on an intro (`#intro`): only the map, blurred, and one box with the three steps and the CTA
   "Review your interconnection project"; CSS `:has(#intro:not([hidden]))` hides the panel until it is clicked.
-  The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Location (a click anywhere on
-  the map places the project, `LOC`; radius default 10 miles, slider 1–200 plus a number field for any size; "Go to"
-  search only moves the map) → 3 Estimate (every past request in `comps.json` within the radius, or the nearest one if
-  none: chance to reach operation with 3 pseudo-projects at the region's rate, median years to operation, median
-  study cost, by technology and filing period, the active queue inside the radius, and the list of projects used;
-  then the nearest modelled substation ≥ 100 kV (`SITES[0]`) and the full model score for it, collapsed and computed
-  on open; PDF export). A click on the map in any step goes straight to the estimate. The radius estimate predicts
-  outcomes weakly (C33: AUC ~0.60 vs 0.76 for the model score), which is why the model score stays underneath.
-  The project and location are kept in localStorage. Lenses, layers and filters sit in a collapsed "Map options";
-  risk weights are fixed at the defaults (no UI).
+  The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Locations (each click on the map
+  adds one to `SITES`, up to 8, numbered pins; one radius `LOC.r` for all, default 10 miles, slider 1–200 plus a
+  number field for any size; "Go to" search only moves the map) → 3 Estimate (comparison table when 2+ locations:
+  Nearby / Model / Fits / $/kW, ★ recommended = highest model chance × fit, cached per site in `s.cmp`; then for the
+  selected location `cur()`: every past request in `comps.json` within the radius, or the nearest one if none, with
+  chance to reach operation (3 pseudo-projects at the region's rate), median years and study cost, by technology and
+  filing period, the active queue inside the radius and the projects used; then its nearest modelled substation
+  ≥ 100 kV and the full model score for it, collapsed and computed on open; PDF export). A click on the map in any
+  step adds a location and goes to the estimate. The radius estimate predicts outcomes weakly (C33: AUC ~0.60 vs 0.76
+  for the model score), which is why the model score stays underneath. Lenses, layers and filters sit in a collapsed
+  "Map options"; risk weights are fixed at the defaults (no UI).
+  **Applications**: step 1 + the locations = one application (`APP_ID`, `appFromState`/`stateFromApp`, the same shape
+  as the database rows). "My applications" (bar under the title, `#apps` dialog) lists / opens / creates / deletes
+  them. Kept in localStorage (`atlas.apps.v1`) and, when `map/data/cloud.json` names a Supabase project, in the
+  user's account (email-link sign-in; `API`, `rpc()`; supabase-js loaded from jsDelivr only then). The page uses only
+  the RPC functions of `supabase/migrations/20261130000000_applications.sql`: `save_application`, `list_applications`,
+  `get_application`, `delete_application`, `get_profile`, `save_profile`, `site_interest` ("reviewed by N", others
+  only, k ≥ 3, 12 months), `peers_at` (visible users, give to get), `request_intro`, `my_intros`, `answer_intro`.
+  Privacy rules are enforced in SQL (RLS + security-definer functions) and tested by `supabase/tests/schema_test.cjs`
+  (PGlite). Headless tests can inject `window.ATLAS_TEST_CLOUD` (an object with `auth` and `rpc`) instead of Supabase.
 - `data/`: git-ignored, re-create with `python -I pipeline/run_all.py --fetch` (~1 h, OSM is slowest)
 
 ## Environment notes (Windows)

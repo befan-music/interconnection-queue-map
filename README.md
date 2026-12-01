@@ -190,6 +190,54 @@ The estimate exports to PDF.
 - **Local opposition, offtake, construction** (C27): team assumptions, marked * on the page.
 - **Time**: the most similar built projects, conditioned on years already in the queue.
 
+## Applications, accounts and who else is looking
+
+A project (step 1) and its locations (step 2, up to 8, all with the same radius) form an **application**. Step 3
+compares the locations (chance from projects nearby, model chance, fit after the queue, all-in $/kW) and marks the
+recommended one: highest model chance × chance it still fits, lower $/kW on ties. The PDF export carries the
+comparison and the selected location in full. **My applications** (under the title) lists, opens, creates and
+deletes applications.
+
+Without a database everything stays in the browser (localStorage). With one, users sign in by email link and their
+applications are kept in their account. The database is a Supabase project (Postgres with built-in email sign-in,
+free tier); the schema is `supabase/migrations/20261130000000_applications.sql`:
+
+| Table | Holds |
+|---|---|
+| `profiles` | one per user: name, company, role, `visible_to_peers` (off by default) |
+| `applications` | the step 1 answers, radius, status, chosen location |
+| `application_sites` | each location: point, label, nearest substation (`bus_node`), the estimate shown when saved |
+| `intro_requests` | introductions between visible applicants: pending, accepted, declined |
+
+Row-level security keeps every row private to its owner; the page reaches the data only through the functions in
+the migration. Other users ever see only:
+
+- **"Reviewed by N other applicants"** at a substation: distinct other users with an active application that saved
+  a location there in the last 12 months, each counted once, shown only from 3 up so no one can be singled out
+  (`site_interest`).
+- **Applicants open to talk**: name, company and role of users who switched on visibility, shown only to users who
+  are visible themselves and saved a location at the same substation (`peers_at`). An introduction request
+  (`request_intro`) shares both emails only once the other side accepts (`answer_intro`, `my_intros`). The intended
+  use is finding partners to share an upgrade, a study or a line, which is also the constraint-relief business.
+
+**Connecting the database (about 5 minutes).**
+
+1. Create a project at supabase.com.
+2. In the SQL editor, run the migration file (it can be re-run safely), or use `supabase db push`.
+3. Under Authentication → URL configuration, set the Site URL to the live map
+   (`https://befan-music.github.io/interconnection-queue-map/`) and add `http://localhost:8000/` as a redirect URL.
+   The built-in email sender is rate-limited; add your own SMTP before inviting real users.
+4. Put the project URL and the public `anon` key (Project settings → API) into `map/data/cloud.json`. The anon key is
+   meant to be public: row-level security, not the key, protects the data. Push, and the map switches to accounts.
+
+The schema is tested on a real Postgres (PGlite, Postgres compiled to WebAssembly, with Supabase's `auth` stubbed),
+including the privacy rules above:
+
+```
+npm install --prefix /tmp/pglite @electric-sql/pglite@0.2.17
+PGLITE=/tmp/pglite/node_modules/@electric-sql/pglite node supabase/tests/schema_test.cjs
+```
+
 ## Limitations (what public data cannot give)
 
 - No real line ratings, transformer or breaker-bay data, and no N-1 contingency analysis. This needs
