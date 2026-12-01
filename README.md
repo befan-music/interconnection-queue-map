@@ -214,6 +214,12 @@ free tier); the schema is `supabase/migrations/20261130000000_applications.sql`:
 Row-level security keeps every row private to its owner; the page reaches the data only through the functions in
 the migration. Other users ever see only:
 
+- **The intelligence report** (Intelligence, next to My applications): for each of the user's applications with a
+  location, how many other users are applying at the same substation and within the application's radius,
+  generation vs. large load, and how many are new in the last 30 days; refreshed every 30 seconds while open, next to
+  the public queue within the radius, and exportable as PDF. Counts only, never who, each only from 3 up; the
+  generation / large-load split only when both parts reach 3, so neither can be worked out by subtraction
+  (`intel_report` in `supabase/migrations/20261201000000_intel.sql`).
 - **"Reviewed by N other applicants"** at a substation: distinct other users with an active application that saved
   a location there in the last 12 months, each counted once, shown only from 3 up so no one can be singled out
   (`site_interest`).
@@ -225,7 +231,9 @@ the migration. Other users ever see only:
 **Connecting the database (about 5 minutes).**
 
 1. Create a project at supabase.com.
-2. In the SQL editor, run the migration file (it can be re-run safely), or use `supabase db push`.
+2. In the SQL editor, run the migration files in order (`20261130000000_applications.sql`, then
+   `20261201000000_intel.sql`; both can be re-run safely), or use `supabase db push`. Until the second one runs,
+   the intelligence report shows only the substation counts.
 3. Under Authentication → URL configuration, set the Site URL to the live map
    (`https://befan-music.github.io/interconnection-queue-map/`) and add `http://localhost:8000/` as a redirect URL.
    Emailed links (confirm the address, reset the password) lead back to the page they were requested from, so a

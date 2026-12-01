@@ -330,11 +330,49 @@ details.model { border: 1px solid var(--rule); border-radius: 8px; padding: 8px 
 details.model[open] { display: grid; gap: 14px; }
 details.model summary { cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--accent); }
 /* ---- applications: the bar under the title, the dialog, who else is looking ---- */
-.appbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 6px; padding: 6px 10px;
+.appbar-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 6px; }
+.appbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; padding: 6px 10px;
   border: 1px solid var(--rule); border-radius: 8px; background: var(--panel-2); text-align: left; }
-.appbar:hover { border-color: var(--accent); }
+.appbar:hover, .intel-btn:hover { border-color: var(--accent); }
 .appbar .nm b { font-weight: 600; font-size: 13px; }
+.appbar .nm b, .appbar .nm small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .appbar .nm small { color: var(--muted); font-size: 11.5px; }
+.intel-btn { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--rule); border-radius: 8px;
+  background: var(--panel-2); color: var(--accent); font-weight: 600; font-size: 12px; }
+/* ---- intelligence report: others applying near each location (live) and the queue there ---- */
+.intel-dlg { width: min(980px, calc(100vw - 32px)); }
+.intel-dlg .dlg { gap: 18px; }
+.intel-dlg .dlg-head p { margin-top: 4px; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--na); flex: none; }
+.live-dot.on { background: var(--good); box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 60%, transparent); animation: pulse 2s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.intel-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.intel-kpis .metric { background: var(--panel-2); border: 0; padding: 10px 12px; }
+.intel-kpis .v { font-size: 24px; }
+.intel-app { display: grid; gap: 6px; }
+.intel-app-head { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.intel-app-head b { font: 600 18px/1.2 var(--f-display); letter-spacing: .01em; }
+.intel-app-head small { color: var(--muted); font-size: 12px; }
+.intel-app-head .linkbtn { margin-left: auto; }
+.tbl-wrap { overflow-x: auto; }
+table.intel { min-width: 680px; font-size: 12.5px; table-layout: fixed; }
+table.intel thead tr:first-child th:first-child { width: 30%; }
+table.intel .nm b, table.intel .nm small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.intel th { font-size: 10.5px; letter-spacing: .03em; padding: 4px 6px; text-align: right; }
+table.intel th.grp { text-align: center; border-bottom: 0; color: var(--ink); }
+table.intel th.grp + th.grp { border-left: 1px solid var(--rule); }
+table.intel td { padding: 7px 6px; text-align: right; vertical-align: middle; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+table.intel th:first-child, table.intel td:first-child { text-align: left; font-family: var(--f-body); }
+table.intel td:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; }
+table.intel td.sep, table.intel th.sep { border-left: 1px solid var(--rule); }
+table.intel .lt3, table.intel .na { color: var(--muted); }
+table.intel b { font-weight: 600; }
+.delta { font-size: 10.5px; margin-left: 3px; color: var(--bad); }
+.delta.down { color: var(--good); }
+.bump { animation: bump 1.6s ease-out; }
+@keyframes bump { 0% { background: color-mix(in srgb, var(--accent) 35%, transparent); } 100% { background: transparent; } }
+@media (max-width: 600px) { .intel-kpis { grid-template-columns: 1fr 1fr; } .intel-dlg .dlg { padding: 18px 16px 20px; } }
 .appbar .go { flex: none; color: var(--accent); font-weight: 600; font-size: 12px; }
 .apps-dlg { width: min(520px, calc(100vw - 32px)); }
 .dlg-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
@@ -404,7 +442,17 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
   .rail-head, .rail-foot, .step:not([data-pane="3"]), .no-print, .info, .pop { display: none !important; }
   .print-only { display: grid !important; }
   .plist { max-height: none; overflow: visible; }
+  /* the intelligence report prints on its own, from a copy outside the dialog (a modal one would not flow over pages) */
+  body.print-intel > *:not(#intelPrint) { display: none !important; }
+  body.print-intel > #intelPrint { display: block !important; }
+  #intelPrint .dlg { max-height: none; overflow: visible; padding: 0; }
+  #intelPrint .close { display: none; }
+  #intelPrint .tbl-wrap { overflow: visible; }
+  #intelPrint table.intel { min-width: 0; }
+  #intelPrint .intel-app { break-inside: avoid; }
+  #intelPrint .live-dot.on, #intelPrint .bump { animation: none; }
 }
+#intelPrint { display: none; }
 </style>
 
 <div id="map" role="application" aria-label="Map of US transmission substations and lines"></div>
@@ -426,7 +474,8 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
 <aside class="rail" id="rail" aria-label="Project risk score">
   <div class="rail-head">
     <div class="brand"><span class="title"><h1>Interconnection <span>Headroom</span> Atlas</h1><button class="info" data-info="about" aria-label="About this map">i</button></span><button class="rail-toggle" id="railToggle" aria-expanded="true">Hide</button></div>
-    <button class="appbar" id="appBtn" aria-haspopup="dialog"><span class="nm"><b id="appName">Untitled application</b><small id="appSub">Saved in this browser</small></span><span class="go">My applications</span></button>
+    <div class="appbar-row"><button class="appbar" id="appBtn" aria-haspopup="dialog"><span class="nm"><b id="appName">Untitled application</b><small id="appSub">Saved in this browser</small></span><span class="go">My applications</span></button>
+      <button class="intel-btn" id="intelBtn" aria-haspopup="dialog"><i class="live-dot" id="intelDot"></i>Intelligence</button></div>
     <ol class="steps" id="steps">
       <li><button data-step="1"><b>1</b>Project</button></li>
       <li><button data-step="2"><b>2</b>Location</button></li>
@@ -491,6 +540,7 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
 <dialog id="method" aria-labelledby="mTitle"><div class="dlg" id="methodBody"></div></dialog>
 <dialog id="claims" aria-labelledby="cTitle"><div class="dlg" id="claimsBody"></div></dialog>
 <dialog id="apps" class="apps-dlg" aria-labelledby="aTitle"><div class="dlg" id="appsBody"></div></dialog>
+<dialog id="intel" class="intel-dlg" aria-labelledby="iTitle"><div class="dlg" id="intelBody"></div></dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js"></script>
 <script>
@@ -1370,7 +1420,7 @@ function cloudSaveSoon(a) {
 }
 function renderAppBar() {
   const n = $("#appName"), s = $("#appSub"); if (!n) return;
-  n.textContent = SC.name || UNTITLED;
+  n.textContent = SC.name || UNTITLED; renderIntelBtn();
   s.textContent = !signedIn() ? (API.mode === "cloud" ? "In this browser · sign in to keep it" : "Saved in this browser")
     : API.status === "saving" ? "Saving…" : API.status === "error" ? "Not saved yet: will retry" : "Saved to your account";
 }
@@ -1520,6 +1570,127 @@ async function onAppsChange(e) {
   if (step === 3) renderModel();
 }
 
+// ---- the intelligence report: for each of the user's applications with a location, how many others are applying
+// near every location. Other atlas users come from the database (intel_report in
+// supabase/migrations/20261201000000_intel.sql: counts only, from 3 up), refreshed every 30 s while the report is
+// open; the public queue within the application's radius comes from queue.json. ----
+const INTEL_MS = 30000;
+const INTEL = { data: null, at: null, err: "", timer: null, prev: new Map(), base: new Map() };
+async function cloudFlush() {   // a pending save of the open application goes first, so the report includes it
+  if (!signedIn() || API.status !== "saving") return;
+  clearTimeout(cloudTimer);
+  try { await rpc("save_application", { p: appFromState() }); API.status = "saved"; } catch (err) { API.status = "error"; console.warn(err); }
+  renderAppBar();
+}
+async function intelFetch() {
+  if (!signedIn()) {   // no database: the applications in this browser, queue only
+    const apps = Object.values(localApps().apps).filter((a) => a.sites?.length)
+      .sort((x, y) => String(y.updated_at || "").localeCompare(String(x.updated_at || "")));
+    return { apps, live: false };
+  }
+  try { return { ...(await rpc("intel_report")), live: true }; }
+  catch (err) { if (!/could not find the function|schema cache/i.test(err.message)) throw err; }
+  // the database has no intel_report yet: the substation count of site_interest only
+  const list = (await rpc("list_applications")).filter((a) => a.n_sites > 0 && a.status !== "archived");
+  const apps = (await Promise.all(list.map((a) => rpc("get_application", { p_id: a.id })))).filter(Boolean);
+  const nodes = [...new Set(apps.flatMap((a) => a.sites.map((s) => s.bus_node)).filter((n) => n != null).map(Number))].slice(0, 50);
+  const rows = nodes.length ? await rpc("site_interest", { p_nodes: nodes }) : [];
+  const m = new Map((rows || []).map((r) => [Number(r.bus_node), r.applicants]));
+  apps.forEach((a) => a.sites.forEach((s) => { s.sub = { all: m.get(Number(s.bus_node)) ?? null }; }));
+  return { apps, live: true, limited: true };
+}
+async function intelRefresh() {
+  try { INTEL.data = await intelFetch(); INTEL.at = new Date(); INTEL.err = ""; }
+  catch (err) { INTEL.err = err.message || String(err); console.warn(err); }
+  if ($("#intel").open) renderIntel();
+}
+async function openIntel() {
+  const d = $("#intel");
+  Object.assign(INTEL, { data: null, err: "", prev: new Map(), base: new Map() });
+  if (!d.open) d.showModal();
+  renderIntel();
+  await cloudFlush();
+  await intelRefresh();
+  clearInterval(INTEL.timer);
+  if (INTEL.data?.live) INTEL.timer = setInterval(() => { if (!document.hidden) intelRefresh(); }, INTEL_MS);
+}
+function renderIntel() {
+  const el = $("#intelBody"), X = INTEL.data, B = D.buses, Q = D.queue;
+  const who = [API.profile?.display_name, API.profile?.company].filter(Boolean).join(" · ") || API.user?.email || "";
+  const day = NOW.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const live = X?.live ? `<span class="live"><i class="live-dot on"></i>Live · updated ${INTEL.at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })}${INTEL.err ? " · connection lost, retrying" : ""}</span>`
+    : X ? `<span class="live"><i class="live-dot"></i>Saved in this browser</span>` : "";
+  const head = `<div class="dlg-head"><div><h2 id="iTitle">Intelligence report</h2><p class="note">${esc(who)}${who ? " · " : ""}${day}</p></div>
+    <button class="close" style="position:static" id="iClose" aria-label="Close">×</button></div>
+    <div class="eyebrow-row">${live}<button class="info no-print" data-info="intel" aria-label="What this report counts">i</button></div>`;
+  if (!X) { el.innerHTML = head + `<p class="note">${INTEL.err ? esc(INTEL.err) : "Loading…"}</p>`; return; }
+  if (!X.apps.length) {
+    el.innerHTML = head + `<p class="note">No application with a location yet.</p><div class="btn-row"><span></span><button class="cta" data-intel-go="2">Add a location →</button></div>`;
+    return;
+  }
+  // a count of other atlas users: <3 below the threshold, — where not available; flashes when it changes, delta since opened
+  const cnt = (key, v, ok = X.live) => {
+    if (!ok) return `<span class="na">–</span>`;
+    const was = INTEL.prev.get(key), base = INTEL.base.get(key);
+    if (!INTEL.base.has(key)) INTEL.base.set(key, v);
+    INTEL.prev.set(key, v);
+    const bump = was !== undefined && was !== v ? " bump" : "";
+    const d = base != null && v != null && v !== base ? `<span class="delta${v < base ? " down" : ""}">${v > base ? "+" : "−"}${fmt(Math.abs(v - base))}</span>` : "";
+    return `<span class="${v == null ? "lt3" : ""}${bump}">${v == null ? "&lt;3" : `<b>${fmt(v)}</b>`}${d}</span>`;
+  };
+  const full = X.live && !X.limited;
+  const qAll = new Set(); let nSites = 0;
+  const apps = X.apps.map((a) => {
+    const r = +a.radius_mi || R_DEFAULT;
+    const rows = (a.sites || []).map((s, k) => {
+      nSites++;
+      const i = B.idx.get(Number(s.bus_node)) ?? nearestBus(+s.lat, +s.lon)?.i;
+      const q = queueNear(+s.lat, +s.lon, r); q.ks.forEach((x) => qAll.add(x));
+      const atSub = i == null ? 0 : (B.proj.get(B.id[i]) || []).length;
+      const split = full && s.area?.gen != null ? `${fmt(s.area.gen)} · ${fmt(s.area.load)}` : `<span class="na">${full ? "&lt;3" : "–"}</span>`;
+      return `<tr><td><span class="pin-n">${k + 1}</span><span class="nm"><b>${esc(s.label || `${(+s.lat).toFixed(2)}, ${(+s.lon).toFixed(2)}`)}</b>
+          <small>${i == null ? "" : `${esc(B.name[i])} · ${esc(B.kvl[i])} kV${atSub ? ` · ${plural(atSub, "request")} queued at it` : ""}`}</small></span></td>
+        <td class="sep">${cnt(`${s.id}:sub`, s.sub?.all ?? null)}</td><td>${cnt(`${s.id}:area`, s.area?.all ?? null, full)}</td>
+        <td>${split}</td><td>${cnt(`${s.id}:new`, s.area?.new_30d ?? null, full)}</td>
+        <td class="sep"><b>${fmt(q.n)}</b></td><td>${fmt(q.mw / 1000, 1)}</td><td>${q.n && !q.dated ? `<span class="na">–</span>` : fmt(q.recent)}</td></tr>`;
+    }).join("");
+    const tech = TECHS.find((t) => t[0] === a.tech)?.[1] || a.tech || "";
+    return `<section class="intel-app"><div class="intel-app-head"><b>${esc(a.name || UNTITLED)}</b>
+        <small>${esc(tech)} · ${fmt(+a.mw)} MW · ${esc(a.stage || "")} · radius ${fmtMi(r)} mi</small>
+        <button class="linkbtn no-print" data-intel-open="${esc(a.id)}">Open →</button></div>
+      <div class="tbl-wrap"><table class="intel"><thead>
+        <tr><th></th><th class="grp" colspan="4">Other atlas applicants${X.live ? " · live" : ""}</th><th class="grp" colspan="3">Interconnection queue · in radius</th></tr>
+        <tr><th>Location</th><th class="sep">Substation</th><th>Radius</th><th>Gen · Load</th><th>New 30 d</th><th class="sep">Requests</th><th>GW</th><th>Filed ${NOW_Y - 1}+</th></tr>
+      </thead><tbody>${rows}</tbody></table></div></section>`;
+  }).join("");
+  let qmw = 0, qnew = 0, qdated = 0; qAll.forEach((k) => { qmw += Q.mw[k]; if (Q.qd[k] != null) { qdated++; if (Q.qd[k] >= NOW_Y - 1) qnew++; } });
+  const T = X.totals || {};
+  const kv = (v, ok) => !ok ? "–" : v == null ? "&lt;3" : fmt(v);
+  el.innerHTML = head + `<div class="metrics intel-kpis">
+      <div class="metric"><span class="k">Applications</span><span class="v">${fmt(X.apps.length)}</span><span class="r">${plural(nSites, "location")}</span></div>
+      <div class="metric"><span class="k">Others at your substations</span><span class="v">${kv(T.sub, full)}</span><span class="r">${full ? "atlas applicants" : X.live ? "per location below" : "needs an account"}</span></div>
+      <div class="metric"><span class="k">Others in your radii</span><span class="v">${kv(T.area, full)}</span><span class="r">${full ? `${kv(T.new_30d, true)} new in 30 days` : "–"}</span></div>
+      <div class="metric"><span class="k">Queue requests in your radii</span><span class="v">${fmt(qAll.size)}</span><span class="r">${fmt(qmw / 1000, 1)} GW${qdated ? ` · ${fmt(qnew)} filed ${NOW_Y - 1}+` : ""}</span></div>
+    </div>${apps}
+    ${X.limited ? `<p class="note">Radius, split and new counts appear once the database has the report function (supabase/migrations/20261201000000_intel.sql).</p>` : ""}
+    <div class="btn-row no-print"><span></span><button class="cta" id="iPrint">Export PDF</button></div>`;
+}
+async function onIntelClick(e) {
+  const t = e.target;
+  if (t.closest("#iClose")) { $("#intel").close(); return; }
+  if (t.closest("#iPrint")) {
+    $("#intelPrint")?.remove();
+    const box = Object.assign(document.createElement("div"), { id: "intelPrint", className: "intel-dlg" });
+    box.innerHTML = `<div class="dlg">${$("#intelBody").innerHTML.replace(/\sid="[^"]*"/g, "")}</div>`;
+    document.body.appendChild(box); document.body.classList.add("print-intel");
+    print(); return;
+  }
+  const op = t.closest("[data-intel-open]");
+  if (op) { $("#intel").close(); try { await openApp(op.dataset.intelOpen); } catch (err) { console.warn(err); } return; }
+  const go = t.closest("[data-intel-go]"); if (go) { $("#intel").close(); goStep(+go.dataset.intelGo); }
+}
+function renderIntelBtn() { $("#intelDot")?.classList.toggle("on", signedIn()); }
+
 function busUids(i) { return (D.buses.proj.get(D.buses.id[i]) || []).map((k) => D.queue.uid[k]); }
 function changesAt(i) {
   // new filings dated this year or later, requests that left since LBNL's end-2025 snapshot, and changes since watching
@@ -1650,8 +1821,24 @@ function regionRate(name) {   // mean outcome of all past requests in the region
   }
   return D.regRate[name];
 }
+function queueNear(lat, lon, r) {
+  // active queue requests whose substation lies within r miles (queue.json: generation and storage, no large loads)
+  const B = D.buses, Q = D.queue, key = `${lat},${lon},${r}`;
+  if (!D.qbus) { D.qbus = Q.node.map((nd) => B.idx.get(nd)); D.qnear = new Map(); }
+  if (D.qnear.has(key)) return D.qnear.get(key);
+  const q = { n: 0, mw: 0, ph: {}, recent: 0, dated: 0, ks: [] };   // recent: filed last year or this one (ERCOT gives no dates)
+  Q.node.forEach((_, k) => {
+    const i = D.qbus[k]; if (i == null) return;
+    if (kmBetween(lat, lon, B.lat[i], B.lon[i]) / MI_KM > r) return;
+    q.n++; q.mw += Q.mw[k]; q.ph[Q.phase[k]] = (q.ph[Q.phase[k]] || 0) + Q.mw[k]; q.ks.push(k);
+    if (Q.qd[k] != null) { q.dated++; if (Q.qd[k] >= NOW_Y - 1) q.recent++; }
+  });
+  if (D.qnear.size > 500) D.qnear.clear();
+  D.qnear.set(key, q);
+  return q;
+}
 function computeEstimate(site) {
-  const C = D.comps, B = D.buses, Q = D.queue, used = [];
+  const C = D.comps, B = D.buses, used = [];
   let near = null;
   for (let k = 0; k < C.y.length; k++) {
     if (C.lat[k] == null) continue;
@@ -1675,12 +1862,7 @@ function computeEstimate(site) {
     return { name: `${a}–${b}`, n: g.length, rate: g.length ? g.reduce((s, k) => s + C.o[k], 0) / g.length : null };
   });
   // the active queue inside the radius today: competition for the same grid, not part of the estimate
-  if (!D.qbus) D.qbus = Q.node.map((nd) => B.idx.get(nd));
-  const q = { n: 0, mw: 0, ph: {} };
-  Q.node.forEach((_, k) => {
-    const i = D.qbus[k]; if (i == null) return;
-    if (kmBetween(site.lat, site.lon, B.lat[i], B.lon[i]) / MI_KM <= LOC.r) { q.n++; q.mw += Q.mw[k]; q.ph[Q.phase[k]] = (q.ph[Q.phase[k]] || 0) + Q.mw[k]; }
-  });
+  const q = queueNear(site.lat, site.lon, LOC.r);
   return { used, fallback, n, cnt, P: (sum + M * p0) / (n + M), p0, reg, yrs: yrsOf(ks),
     cost: ks.filter((k) => C.cost[k] != null).map((k) => C.cost[k]), mw: quant(ks.map((k) => C.mw[k]), 0.5), byTech, byEra, q };
 }
@@ -2157,6 +2339,10 @@ const INFO = {
   location: `<p>Click the map where your project could go. Each click adds a location (up to ${MAX_SITES}); compare them in step 3 and pick the best. Every past interconnection request within the radius becomes that location's estimate; if none falls inside, the nearest one is used.</p><p>The radius starts at ${R_DEFAULT} miles and applies to every location, so they compare fairly: drag the slider or type any size. Click a numbered pin to select it. "Go to" only moves the map.</p>`,
   compare: () => `<p><b>Nearby</b>: share of past projects within the radius that reached operation. <b>Model</b>: the model score for your project at the nearest substation (matches technology, size, voltage, year and cost; ranks outcomes better, C33). <b>Fits</b>: chance your project still fits after the queue there. <b>$/kW</b>: all-in cost.</p><p><b>★ Recommended</b>: highest model chance × chance it fits${isLoad() ? " (large load: highest chance it fits)" : ""}; lower $/kW breaks ties.</p>`,
   account: () => `<p>${API.mode === "cloud" ? "Your applications are saved to your account: log in anywhere to open them." : "Your applications are saved in this browser. Accounts appear once the atlas's database is connected."}</p>`,
+  intel: () => `<p>Every application of yours that has a location, and for each location who else is applying near it.</p>
+    <p><b>Other atlas applicants</b>: other users of this atlas with an application (screening or filed, changed in the last 12 months) that has a location at the same substation, or within your application's radius. Each user counts once. <b>Gen · Load</b>: those in the radius applying for generation or storage vs. large load. <b>New 30 d</b>: those in the radius who first saved a location there in the last 30 days. ${INTEL.data?.live ? `Live: refreshed every ${INTEL_MS / 1000} seconds while this report is open; +/− is the change since you opened it.` : ""}</p>
+    <p>Counts below 3 show as &lt;3, so no one can be singled out; generation and large load are split only when both reach 3. Who they are stays private unless they choose to be visible.</p>
+    <p><b>Interconnection queue</b>: active requests filed with the grid operators whose substation lies within the radius (queues as of ${esc(D.meta.built)}). The queues list generation and storage only, no large loads. <b>Filed ${NOW_Y - 1}+</b>: requests filed since the start of last year; ERCOT's queue gives no filing dates (–).</p>`,
   interest: `<p>Other applicants who saved a location at this substation in an application in the last 12 months, each counted once. Counts below 3 are not shown, so no one can be singled out. Who they are stays private unless they choose to be visible.</p>`,
   peers: `<p>Off by default. When on, applicants who are also visible and saved a location at the same substation see your name and company and can ask for an introduction. Your email is shared only if you accept. Use it to find partners: share a costly upgrade, a study, or a line.</p>`,
   estimate: () => `<p><b>Projects used</b>: every interconnection request filed 2000–2019 (LBNL) located within the radius, whatever its technology or size.</p>
@@ -2256,6 +2442,12 @@ function wire() {
   $("#appBtn").onclick = () => openApps();
   $("#appsBody").addEventListener("click", onAppsClick);
   $("#appsBody").addEventListener("change", onAppsChange);
+  // the intelligence report: live while open (and the tab is visible)
+  $("#intelBtn").onclick = () => openIntel();
+  $("#intelBody").addEventListener("click", onIntelClick);
+  $("#intel").addEventListener("close", () => { clearInterval(INTEL.timer); INTEL.timer = null; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && INTEL.timer && $("#intel").open) intelRefresh(); });
+  addEventListener("afterprint", () => { document.body.classList.remove("print-intel"); $("#intelPrint")?.remove(); });
   $("#openMethod").onclick = () => $("#method").showModal();
   $("#openClaims").onclick = () => $("#claims").showModal();
   addEventListener("hashchange", openClaimFromHash);

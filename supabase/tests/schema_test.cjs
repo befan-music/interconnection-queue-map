@@ -6,12 +6,15 @@
 //
 // Checks: users see only their own applications; site lists are replaced on save; "reviewed by N" counts
 // only other users and only from 3 up; visible applicants are shown only to visible applicants at the same
-// substation; introductions reveal emails only once accepted; anonymous callers can do nothing.
+// substation; introductions reveal emails only once accepted; anonymous callers can do nothing; the intelligence
+// report counts other applicants at the same substation and within the radius only from 3 up, splits generation
+// from large load only when both parts reach 3, and leaves out the caller, old, withdrawn and archived applications.
 const fs = require("fs");
 const path = require("path");
 const { PGlite } = require(process.env.PGLITE || "@electric-sql/pglite");
 
 const MIGRATION = path.join(__dirname, "..", "migrations", "20261130000000_applications.sql");
+const INTEL = path.join(__dirname, "..", "migrations", "20261201000000_intel.sql");
 const SUPABASE_STUBS = `
   create schema auth;
   create table auth.users (id uuid primary key, email text);
@@ -29,7 +32,9 @@ const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"} 
   await db.exec(SUPABASE_STUBS);
   await db.exec(fs.readFileSync(MIGRATION, "utf8"));
   await db.exec(fs.readFileSync(MIGRATION, "utf8"));   // re-runnable
-  check("migration applies twice", true);
+  await db.exec(fs.readFileSync(INTEL, "utf8"));
+  await db.exec(fs.readFileSync(INTEL, "utf8"));
+  check("migrations apply twice", true);
 
   const U = {};
   for (const n of ["alice", "bob", "cara", "dan", "eve"]) {
@@ -116,6 +121,48 @@ const check = (name, ok, detail = "") => { console.log(`${ok ? "PASS" : "FAIL"} 
   check("after acceptance both see the other's email", aliceOut[0].status === "accepted" && aliceOut[0].other_email === "bob@example.com"
     && (await as("bob", "select * from public.my_intros()"))[0].other_email === "alice@example.com");
   check("third parties cannot read intro rows", (await as("cara", "select count(*)::int n from public.intro_requests"))[0].n === 0);
+
+  // the intelligence report. Now: alice has sites at node 100 (33, -101) and node 300 (34, -100); bob, cara and dan
+  // (two applications) have sites at node 100 (33, -101); cara also at node 300 but at (33.1, -101), 85 mi from alice's.
+  const intel = async (user) => (await as(user, "select public.intel_report() r"))[0].r;
+  let R = await intel("alice");
+  const site = (r, node) => r.apps.flatMap((a) => a.sites).find((s) => Number(s.bus_node) === node);
+  check("report covers the caller's application with both locations", R.apps.length === 1 && R.apps[0].sites.length === 2 && R.apps[0].radius_mi === 10, JSON.stringify(R.apps));
+  let s100 = site(R, 100), s300 = site(R, 300);
+  check("3 others at the substation and in the radius, all new", s100.sub.all === 3 && s100.area.all === 3 && s100.sub.new_30d === 3 && s100.area.new_30d === 3, JSON.stringify(s100));
+  check("no split while large load is below 3", s100.sub.gen === null && s100.sub.load === null && s100.area.gen === null, JSON.stringify(s100));
+  check("1 other at node 300 and none in its radius: nothing shown", s300.sub.all === null && s300.area.all === null, JSON.stringify(s300));
+  check("totals count each other user once", R.totals.sub === 3 && R.totals.area === 3 && R.totals.new_30d === 3, JSON.stringify(R.totals));
+  // three data centers ~4 mi from alice's first site, at another substation
+  for (const n of ["fay", "gus", "hal"]) {
+    U[n] = (await db.query("insert into auth.users (id, email) values (gen_random_uuid(), $1) returning id", [`${n}@example.com`])).rows[0].id;
+    await as(n, "select public.save_application($1::jsonb)", [JSON.stringify({ name: `${n} DC`, tech: "Large load", mw: 300, radius_mi: 5,
+      sites: [{ label: "DC", lat: 33.05, lon: -101.05, bus_node: 999, chosen: true }] })]);
+  }
+  s100 = site(await intel("alice"), 100);
+  check("in the radius: 6 others, 3 generation and 3 large load", s100.area.all === 6 && s100.area.gen === 3 && s100.area.load === 3 && s100.sub.all === 3, JSON.stringify(s100));
+  await as("hal", "update public.applications set status = 'withdrawn'");
+  s100 = site(await intel("alice"), 100);
+  check("withdrawn left out; split hidden again with 2 large loads", s100.area.all === 5 && s100.area.gen === null && s100.area.load === null, JSON.stringify(s100));
+  await db.exec("update public.application_sites set created_at = now() - interval '60 days' where application_id in (select id from public.applications where name = 'Bob')");
+  s100 = site(await intel("alice"), 100);
+  check("a location saved 60 days ago is not new", s100.sub.all === 3 && s100.sub.new_30d === null, JSON.stringify(s100));
+  await db.exec("alter table public.applications disable trigger applications_touch");
+  await db.exec("update public.applications set updated_at = now() - interval '400 days' where name like 'Dan%'");
+  await db.exec("alter table public.applications enable trigger applications_touch");
+  s100 = site(await intel("alice"), 100);
+  check("applications not touched for a year are left out", s100.sub.all === null && s100.area.all === 4, JSON.stringify(s100));
+  const bobR = await intel("bob");
+  check("the caller is never counted (bob: alice and cara at node 100 -> below 3)", site(bobR, 100).sub.all === null, JSON.stringify(site(bobR, 100)));
+  const eveR = await intel("eve");
+  check("no applications: empty report", eveR.apps.length === 0 && eveR.totals.sub === null, JSON.stringify(eveR));
+  await as("alice", "update public.applications set status = 'archived'");
+  check("archived applications of the caller are not reported", (await intel("alice")).apps.length === 0);
+  await as("alice", "update public.applications set status = 'screening'");
+  const helper = await fails("alice", "select public.intel_k(5)");
+  check("the helper functions are not callable directly", !!helper && /permission denied/.test(helper), helper);
+  const anonIntel = await fails("anon", "select public.intel_report()");
+  check("anonymous role cannot call the report", !!anonIntel && /permission denied/.test(anonIntel), anonIntel);
 
   // anonymous and signed-out callers
   const anon = await fails("anon", "select * from public.list_applications()");

@@ -57,11 +57,18 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   **Applications**: step 1 + the locations = one application (`APP_ID`, `appFromState`/`stateFromApp`, the same shape
   as the database rows). "My applications" (bar under the title, `#apps` dialog) lists / opens / creates / deletes
   them. Kept in localStorage (`atlas.apps.v1`) and, when `map/data/cloud.json` names a Supabase project, in the
-  user's account (email-link sign-in from the intro; `apiConnect` runs while the grid loads, `apiStart` after; `API`,
+  user's account (email + password sign-in from the intro; `apiConnect` runs while the grid loads, `apiStart` after; `API`,
   `rpc()`; supabase-js loaded from jsDelivr only then). The page uses only
   the RPC functions of `supabase/migrations/20261130000000_applications.sql`: `save_application`, `list_applications`,
   `get_application`, `delete_application`, `get_profile`, `save_profile`, `site_interest` ("reviewed by N", others
   only, k ≥ 3, 12 months), `peers_at` (visible users, give to get), `request_intro`, `my_intros`, `answer_intro`.
+  **Intelligence report** (`#intel` dialog, button next to the app bar; `openIntel`, `renderIntel`): every application
+  with a location, and per location the other atlas users applying at the same substation / within the application's
+  radius (gen vs. large load, new in 30 days) from `intel_report` in `supabase/migrations/20261201000000_intel.sql`
+  (counts only, k ≥ 3, split only when both parts ≥ 3; polled every 30 s while open), next to the public queue within the
+  radius (`queueNear`, shared with step 3; ERCOT has no filing dates). Without that function in the database it falls
+  back to `site_interest` (substation counts); without a database, browser apps and queue only. PDF prints a copy
+  (`#intelPrint`, `body.print-intel`), since a modal dialog does not flow over pages.
   Privacy rules are enforced in SQL (RLS + security-definer functions) and tested by `supabase/tests/schema_test.cjs`
   (PGlite). Headless tests can inject `window.ATLAS_TEST_CLOUD` (an object with `auth` and `rpc`) instead of Supabase.
 - `data/`: git-ignored, re-create with `python -I pipeline/run_all.py --fetch` (~1 h, OSM is slowest)
