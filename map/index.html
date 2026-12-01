@@ -387,7 +387,7 @@ body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
 .intro-auth .ghost { font: 600 18px/1 var(--f-display); letter-spacing: .02em; padding: 13px 14px; color: var(--ink); }
 .intro .signin { gap: 10px; }
 .intro .signin input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 10px; font-size: 14.5px; }
-.intro .back { justify-self: start; }
+.intro-foot { display: flex; justify-content: space-between; gap: 12px; }
 .intro-msg:empty { display: none; }
 .intro-msg { color: var(--ink); }
 .intro-sent { margin: 0; font-size: 14.5px; line-height: 1.45; }
@@ -1213,10 +1213,10 @@ const signedIn = () => API.mode === "cloud" && !!API.user;
 function loadScript(src) {
   return new Promise((ok, no) => document.head.appendChild(Object.assign(document.createElement("script"), { src, onload: ok, onerror: no })));
 }
-// back from the emailed link? (read before supabase-js consumes the #access_token / #error_description)
+// back from an emailed link (confirm the address, or reset the password)? Read before supabase-js consumes the hash.
 const AUTH_BACK = (() => { const h = new URLSearchParams(location.hash.slice(1));
-  return { hash: h.has("access_token") || h.has("error_description"), err: h.get("error_description") }; })();
-const STORE_PENDING = "atlas.pendingProfile";   // name and company from "Create account", saved once signed in
+  return { hash: h.has("access_token") || h.has("error_description"), err: h.get("error_description"), recovery: h.get("type") === "recovery" }; })();
+const PW_MIN = 8;
 // connect while the grid loads (needs no map data)
 async function apiConnect() {
   try {
@@ -1236,7 +1236,8 @@ async function apiConnect() {
 // once the map is up: follow sign-ins and sign-outs (also from other tabs)
 function apiStart() {
   if (API.mode !== "cloud") return;
-  API.client.auth.onAuthStateChange((_ev, session) => {
+  API.client.auth.onAuthStateChange((ev, session) => {
+    if (ev === "PASSWORD_RECOVERY") setTimeout(() => renderIntro("reset"), 0);
     const was = API.user?.id; API.user = session?.user ?? null;
     if (API.user?.id === was) return;
     // the account ended (logged out here or in another tab, or expired): start clean, so nothing of it
@@ -1248,61 +1249,91 @@ function apiStart() {
 }
 
 // The welcome box. With the database connected the atlas opens only to signed-in users:
-// Log in | Create account → the email form → "check your inbox"; the emailed link signs in.
-// Without it (no data/cloud.json, or Supabase unreachable) it opens as before, saved in this browser.
-const INTRO = { view: "loading", kind: "login", email: "" };
+// Log in (email + password) | Create account (name, company, email, password; one emailed link confirms the address).
+// Forgot password → emailed link → set a new one. Without the database it opens as before, saved in this browser.
+const INTRO = { view: "loading", email: "" };
 const gated = () => API.mode === "cloud" && !API.user;
+const BACK_URL = () => location.origin + location.pathname;
 function enterAtlas() { $("#intro").hidden = true; $("#railBody").focus?.(); }
 function renderIntro(view = INTRO.view, msg = "") {
   INTRO.view = view;
-  const el = $("#introAct"), em = esc(INTRO.email), reg = view === "register";
+  const el = $("#introAct"), em = esc(INTRO.email);
+  const pw = (ac) => `<label>Password<input type="password" name="pw" required minlength="${PW_MIN}" autocomplete="${ac}"${ac === "new-password" ? ` placeholder="At least ${PW_MIN} characters"` : ""}></label>`;
+  const email = `<label>Work email<input type="email" name="email" required autocomplete="email" placeholder="you@company.com" value="${em}"></label>`;
+  const form = (fields, submit, foot = "") => `<form class="signin" id="authForm">${fields}
+      <button class="cta" type="submit">${submit}</button>
+      <p class="note intro-msg" role="alert">${msg}</p>
+      <div class="intro-foot"><button type="button" class="linkbtn" data-auth="choose">← Back</button>${foot}</div></form>`;
   if (view === "go") el.innerHTML = `<button class="cta" id="introGo">Review your interconnection project →</button>
     ${API.user ? `<p class="note intro-who">${esc(API.user.email || "Signed in")} · <button class="linkbtn" data-auth="signout">Log out</button></p>` : ""}`;
   else if (view === "choose") el.innerHTML = `<p class="note intro-msg" role="alert">${msg}</p>
     <div class="intro-auth"><button class="ghost" data-auth="login">Log in</button><button class="cta" data-auth="register">Create account</button></div>`;
-  else if (view === "sent") el.innerHTML = `<p class="intro-sent">Check your inbox: the link we sent to <b>${em}</b> opens the atlas.</p>
-    <button class="linkbtn back" data-auth="${INTRO.kind}">Use another email</button>`;
-  else el.innerHTML = `<form class="signin" id="authForm">
-      ${reg ? `<div class="f2"><label>Name<input type="text" name="pname" maxlength="80" autocomplete="name" required></label>
-        <label>Company<input type="text" name="company" maxlength="120" autocomplete="organization"></label></div>` : ""}
-      <label>Work email<input type="email" name="email" required autocomplete="email" placeholder="you@company.com" value="${em}"></label>
-      <button class="cta" type="submit">${reg ? "Create account" : "Email me a login link"}</button>
-      <p class="note intro-msg" role="alert">${msg}</p>
-      <button type="button" class="linkbtn back" data-auth="choose">← Back</button></form>`;
-  el.querySelector("input, .cta")?.focus();
+  else if (view === "confirm" || view === "resetSent") el.innerHTML = `<p class="intro-sent">${view === "confirm"
+      ? `Almost done: open the link we sent to <b>${em}</b> to confirm your email (on any device), then log in here.`
+      : `We sent a link to <b>${em}</b>. Open it on this computer to set a new password.`}</p>
+    <button class="cta" data-auth="login">Log in</button>`;
+  else if (view === "register") el.innerHTML = form(`<div class="f2"><label>Name<input type="text" name="pname" maxlength="80" autocomplete="name" required></label>
+      <label>Company<input type="text" name="company" maxlength="120" autocomplete="organization"></label></div>${email}${pw("new-password")}`, "Create account");
+  else if (view === "forgot") el.innerHTML = form(email, "Email me a reset link");
+  else if (view === "reset") el.innerHTML = form(`<p class="intro-sent">Set a new password for <b>${esc(API.user?.email || INTRO.email)}</b>.</p>${pw("new-password")}`, "Save password and open the atlas");
+  else el.innerHTML = form(email + pw("current-password"), "Log in", `<button type="button" class="linkbtn" data-auth="forgot">Forgot password?</button>`);
+  if (view === "reset") el.querySelector("[data-auth=choose]").remove();
+  ([...el.querySelectorAll("input")].find((i) => !i.value) || el.querySelector("input, .cta"))?.focus();
 }
-function gate() {   // just signed in (the emailed link opened in another tab of this browser): open the atlas here too
-  if (!gated() && !$("#intro").hidden && INTRO.view !== "go" && INTRO.view !== "loading") enterAtlas();
+function gate() {   // signed in from another tab of this browser: open the atlas here too
+  if (!gated() && !$("#intro").hidden && !["go", "loading", "reset"].includes(INTRO.view)) enterAtlas();
 }
 async function onIntroClick(e) {
   if (e.target.closest("#introGo")) { enterAtlas(); return; }
   const a = e.target.closest("[data-auth]"); if (!a) return;
   if (a.dataset.auth === "signout") { await signOut(); return; }
-  if (a.dataset.auth !== "choose") INTRO.kind = a.dataset.auth;
+  if (a.dataset.auth === "resend") { await resendConfirm(a); return; }
+  const em =$("#authForm")?.elements.email?.value.trim(); if (em) INTRO.email = em;   // keep the typed email between forms
   renderIntro(a.dataset.auth);
 }
+const authMsg = (err) => {
+  const m = `${err.code || ""} ${err.message || err}`;
+  return /invalid.?(login|credentials)/i.test(m) ? "Wrong email or password."
+    : /email.?not.?confirmed/i.test(m) ? `Confirm your email first: open the link we sent. <button type="button" class="linkbtn" data-auth="resend">Send it again</button>`
+    : /already.?(registered|exists)/i.test(m) ? `There is already an account for this email. <button type="button" class="linkbtn" data-auth="login">Log in</button>`
+    : /weak.?password|password should/i.test(m) ? esc(err.message || "Choose a stronger password.")
+    : /rate.?limit|security purposes/i.test(m) ? "Too many emails requested. Wait a minute and try again."
+    : esc(err.message || String(err));
+};
 async function onAuthSubmit(e) {
   e.preventDefault();
-  const f = e.target, reg = INTRO.view === "register", btn = f.querySelector("button[type=submit]"), msg = f.querySelector(".intro-msg");
-  const email = f.elements.email.value.trim();
-  INTRO.email = email; INTRO.kind = INTRO.view; btn.disabled = true; msg.textContent = "";
+  const f = e.target, view = INTRO.view, btn = f.querySelector("button[type=submit]"), msg = f.querySelector(".intro-msg"), A = API.client.auth;
+  const email = f.elements.email?.value.trim(), password = f.elements.pw?.value;
+  if (email) INTRO.email = email;
+  btn.disabled = true; msg.textContent = "";
   try {
-    const { error } = await API.client.auth.signInWithOtp({ email,
-      options: { shouldCreateUser: reg, emailRedirectTo: location.origin + location.pathname } });
-    if (error) throw error;
-    if (reg) store.set(STORE_PENDING, { email: email.toLowerCase(), display_name: f.elements.pname.value.trim(), company: f.elements.company.value.trim() });
-    renderIntro("sent");
-  } catch (err) {
-    btn.disabled = false;
-    const m = `${err.code || ""} ${err.message || err}`;
-    msg.innerHTML = /signups? not allowed|otp_disabled/i.test(m) ? `No account for this email yet. <button type="button" class="linkbtn" data-auth="register">Create one</button>`
-      : /rate limit|security purposes/i.test(m) ? "Too many links requested. Wait a minute and try again." : esc(err.message || String(err));
-  }
+    if (view === "login") {
+      const { error } = await A.signInWithPassword({ email, password }); if (error) throw error;   // onAuthStateChange opens the atlas
+    } else if (view === "register") {
+      const { data, error } = await A.signUp({ email, password, options: { emailRedirectTo: BACK_URL(),
+        data: { display_name: f.elements.pname.value.trim(), company: f.elements.company.value.trim() } } });
+      if (error) throw error;
+      // with "Confirm email" on, an address that already has an account comes back with no identities (no error, by design)
+      if (data?.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw { code: "user_already_exists" };
+      if (!data?.session) renderIntro("confirm");   // otherwise signed in already ("Confirm email" off)
+    } else if (view === "forgot") {
+      const { error } = await A.resetPasswordForEmail(email, { redirectTo: BACK_URL() }); if (error) throw error;
+      renderIntro("resetSent");
+    } else if (view === "reset") {
+      const { error } = await A.updateUser({ password }); if (error) throw error;
+      enterAtlas();
+    }
+  } catch (err) { btn.disabled = false; msg.innerHTML = authMsg(err); }
+}
+async function resendConfirm(btn) {
+  btn.disabled = true;
+  const { error } = await API.client.auth.resend({ type: "signup", email: INTRO.email, options: { emailRedirectTo: BACK_URL() } }).catch((err) => ({ error: err }));
+  if (error) { btn.disabled = false; btn.closest(".intro-msg").innerHTML = authMsg(error); } else renderIntro("confirm");
 }
 async function signOut() {
   // the browser copy goes too, so the next person on this computer starts clean
   try { await API.client.auth.signOut(); } catch (err) { console.warn(err); }
-  store.del(STORE_APPS); store.del(STORE_PENDING);
+  store.del(STORE_APPS);
   location.reload();
 }
 async function rpc(fn, args) {
@@ -1314,12 +1345,9 @@ async function onAccount() {
   API.profile = null; API.cloudIds = null;
   if (signedIn()) {
     try { API.profile = await rpc("get_profile"); } catch (err) { console.warn(err); }
-    const pend = store.get(STORE_PENDING);   // name and company given at "Create account"
-    if (pend && pend.email === String(API.user.email || "").toLowerCase()) {
-      if (!API.profile?.display_name && (pend.display_name || pend.company)) {
-        try { API.profile = await rpc("save_profile", { p: { display_name: pend.display_name, company: pend.company } }); } catch (err) { console.warn(err); }
-      }
-      store.del(STORE_PENDING);
+    const meta = API.user.user_metadata || {};   // name and company given at "Create account"
+    if (!API.profile?.display_name && (meta.display_name || meta.company)) {
+      try { API.profile = await rpc("save_profile", { p: { display_name: meta.display_name, company: meta.company } }); } catch (err) { console.warn(err); }
     }
     // an empty application stays out of the account: open the latest one there instead
     let opened = false;
@@ -2329,8 +2357,9 @@ async function main() {
     // the intro stays until its call to action (signed out: Log in | Create account); the map is blurred behind it
     await acct;
     apiStart(); renderAppBar();
-    if (gated()) renderIntro("choose", AUTH_BACK.err ? "That link has expired or was already used. Log in to get a new one." : "");
-    else if (API.user && AUTH_BACK.hash) enterAtlas();   // back from the emailed link: straight in
+    if (gated()) renderIntro("choose", AUTH_BACK.err ? "That link has expired or was already used. Try logging in." : "");
+    else if (API.user && AUTH_BACK.recovery) renderIntro("reset");   // back from "Forgot password"
+    else if (API.user && AUTH_BACK.hash) enterAtlas();   // back from the confirmation link: straight in
     else renderIntro("go");
   });
 }

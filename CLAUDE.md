@@ -35,10 +35,12 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   The page opens on an intro (`#intro`): only the map, blurred, and one box with the three steps and the CTA
   "Review your interconnection project"; CSS `:has(#intro:not([hidden]))` hides the panel until it is clicked.
   With the database connected the intro is a login gate (`renderIntro`, `INTRO.view`): signed out it shows Log in |
-  Create account instead of the CTA → email form (`signInWithOtp`; Log in uses `shouldCreateUser: false`, so an
-  unknown email is told to create an account) → "check your inbox". Name/company from Create account wait in
-  localStorage (`atlas.pendingProfile`) until the link signs in, then go to `save_profile`. Back from the link
-  (`AUTH_BACK`) the atlas opens directly; signed in on load, the CTA shows with the email and Log out. On sign-in an empty
+  Create account instead of the CTA. Email + password (`signInWithPassword`, `signUp`; min 8 characters): sign-up
+  puts name/company in `user_metadata` (saved to the profile by `save_profile` on first sign-in) and, with Supabase's
+  "Confirm email" on, shows "confirm, then log in"; an existing address comes back with no identities and is told to
+  log in. Forgot password → `resetPasswordForEmail` → back with `type=recovery` (`AUTH_BACK.recovery`) → "reset"
+  view → `updateUser`. Back from a confirmation link the atlas opens directly; signed in on load, the CTA shows
+  with the email and Log out. On sign-in an empty
   application is not saved: the latest one in the account opens instead. Any end of a session (log out, other tab,
   expiry) clears `atlas.apps.v1` and reloads, so nothing carries into the next account. No database: the old CTA.
   The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Locations (each click on the map

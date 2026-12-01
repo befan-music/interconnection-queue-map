@@ -199,8 +199,8 @@ comparison and the selected location in full. **My applications** (under the tit
 deletes applications.
 
 Without a database everything stays in the browser (localStorage). With one, the atlas opens only after signing in:
-the welcome box offers Log in and Create account (name, company, work email), both by an emailed link, no password,
-and applications are kept in the account. Logging out clears the browser's copy. This gate is on the page only: the
+the welcome box offers Log in (email and password) and Create account (name, company, work email, password; one
+emailed link confirms the address, on any device), plus Forgot password, and applications are kept in the account. Logging out clears the browser's copy. This gate is on the page only: the
 model data in `map/data/` stays publicly readable. The database is a Supabase project (Postgres with built-in email sign-in,
 free tier); the schema is `supabase/migrations/20261130000000_applications.sql`:
 
@@ -228,7 +228,10 @@ the migration. Other users ever see only:
 2. In the SQL editor, run the migration file (it can be re-run safely), or use `supabase db push`.
 3. Under Authentication → URL configuration, set the Site URL to the live map
    (`https://befan-music.github.io/interconnection-queue-map/`) and add `http://localhost:8000/` as a redirect URL.
-   The built-in email sender is rate-limited; add your own SMTP before inviting real users.
+   Emailed links (confirm the address, reset the password) lead back to the page they were requested from, so a
+   link requested on `localhost` opens only on that computer. The built-in email sender delivers only to members
+   of the Supabase team and is rate-limited: add your own SMTP (Authentication → Emails) before inviting real users,
+   or switch off "Confirm email" (Authentication → Sign In / Providers → Email) so sign-up needs no email.
 4. Put the project URL and the publishable key (`sb_publishable_…`, or the legacy `anon` key; Project settings → API
    Keys) into `map/data/cloud.json` as `anon_key`. That key is meant to be public: row-level security, not the key,
    protects the data. Push, and the map switches to accounts.
