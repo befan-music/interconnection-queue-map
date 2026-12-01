@@ -18,7 +18,12 @@ show each one as a driver.
    the current file. Odds ratios against "not started".
 4. Local opposition and offtake (assumption): team priors until users' outcomes calibrate them.
 5. Comparable projects: resolved LBNL requests filed 2005-2019 with location, for the comps list
-   and the time-to-operation range (computed on the page).
+   and the time-to-operation range (computed on the page). Each carries the substation crowding it
+   filed into: (MW of earlier requests still active at the same substation + its own MW) / N-1 branch
+   capacity, from the located LBNL history (withdrawal / online dates, imputed by regional median when
+   missing). The page computes the same ratio for a new project from today's queue.
+6. Calibration: logit(P') = a + b logit(P) on the leave-cluster-out similarity scores of every past
+   request (still-active ones at their stage odds), separately before and after an IA.
 Outputs: map/data/score.json, map/data/comps.json, data/processed/project_model.json (for claims.py)
 """
 import json
@@ -45,6 +50,8 @@ STAGE_MAP = {"IA Executed": "IA executed", "Construction": "Construction", "Faci
 FEATS = ["region", "tech", "size", "voltage", "siblings", "ordinance", "era"]
 REF = {"region": "PJM", "tech": "Solar", "size": "50-100 MW", "voltage": "100-150 kV", "siblings": "none",
        "ordinance": "none", "era": "2010-14"}
+CROWD_BINS = [-1, 0.5, 1, 1.5, 3, np.inf]
+CROWD_LABELS = ["<0.5x", "0.5-1x", "1-1.5x", "1.5-3x", ">3x"]
 COST_BINS = [-1, 10, 50, 150, 400, np.inf]
 COST_LABELS = ["<$10/kW", "$10-50/kW", "$50-150/kW", "$150-400/kW", ">$400/kW"]
 PERMIT_CODES = {"P": "Not started", "L": "Applied", "T": "Approved"}
@@ -80,6 +87,47 @@ def ordinance_level(tech, geoid, ords):
     if k is None or not isinstance(geoid, str):
         return "none"
     return ["none", "ordinance", "restrictive"][ords[k].get(geoid, 0)]
+
+
+# ---- substation crowding at filing -----------------------------------------------------------------
+CROWD_MIN_CAP = 50   # MW floor on N-1 branch capacity (as on the page)
+
+
+def crowding_at_filing(hist, n1):
+    """Per located LBNL request: (MW of earlier requests at the same substation still active on its filing
+    date + its own MW) / the substation's N-1 branch capacity. Requests without a withdrawal or online date
+    get the regional median duration for their outcome; still-active requests count as active until now."""
+    h = hist[hist.q_date.notna() & (hist.mw > 0) & (hist.node >= 0)].copy()
+    span = (lambda end, st: (end - h.q_date).dt.days.where(h.q_status.eq(st)).groupby(h.region).median())
+    wd_med, on_med = span(h.wd_date, "withdrawn"), span(h.on_date, "operational")
+    imp = lambda med: h.q_date + pd.to_timedelta(h.region.map(med).fillna(med.median()), unit="D")  # noqa: E731
+    end = h.wd_date.combine_first(h.on_date)
+    end = end.mask(end.isna() & h.q_status.eq("withdrawn"), imp(wd_med))
+    end = end.mask(end.isna() & h.q_status.eq("operational"), imp(on_med))
+    end = end.fillna(pd.Timestamp("2100-01-01"))
+    ahead = pd.Series(0.0, index=h.index)
+    for _, g in h.groupby("node"):
+        qd, en, mw = g.q_date.values, end[g.index].values, g.mw.values
+        ahead[g.index] = ((qd[None, :] < qd[:, None]) & (en[None, :] > qd[:, None])) @ mw
+    cap = h.node.map(n1).clip(lower=CROWD_MIN_CAP)
+    return ((ahead + h.mw) / cap).reindex(hist.index)
+
+
+def calibration(p, y):
+    """Two-parameter logistic recalibration logit(P') = a + b logit(P); y may be fractional."""
+    p = np.clip(np.asarray(p, float), 1e-4, 1 - 1e-4)
+    a, b = logit_fit(np.column_stack([np.ones(len(p)), np.log(p / (1 - p))]), np.asarray(y, float), l2=0.0)
+    return {"a": round(float(a), 4), "b": round(float(b), 4)}
+
+
+def apply_cal(p, cal):
+    p = np.clip(np.asarray(p, float), 1e-4, 1 - 1e-4)
+    return 1 / (1 + np.exp(-(cal["a"] + cal["b"] * np.log(p / (1 - p)))))
+
+
+def deciles(p, y):
+    dec = pd.qcut(pd.Series(p).rank(method="first"), 10, labels=False).to_numpy()
+    return [{"pred": round(float(p[dec == i].mean()), 3), "actual": round(float(y[dec == i].mean()), 3)} for i in range(10)]
 
 
 # ---- fitting helpers -----------------------------------------------------------------------------
@@ -200,7 +248,11 @@ def main():
                        [(stats.get(r) or stats["national"])[s] for r, s in zip(cp.region, cp.stage)]))
     cp["s"] = np.select([cp.status.eq("operational"), cp.status.eq("withdrawn")], [1, 0], 2)
     cp["ia"] = cp.has_ia | cp.stage.eq("IA executed")
-    cp = cp.join(pd.read_parquet(INTERIM / "lbnl_located.parquet")[["lon", "lat", "q_id"]])
+    located = pd.read_parquet(INTERIM / "lbnl_located.parquet")
+    cp = cp.join(located[["lon", "lat", "q_id"]])
+    n1 = pd.read_parquet(PROCESSED / "buses.parquet", columns=["node", "branch_capacity_n1_mw"]) \
+        .set_index("node").branch_capacity_n1_mw
+    cp["crowd"] = crowding_at_filing(located, n1).reindex(cp.index)
     studies = pd.read_parquet(INTERIM / "cost_projects.parquet")
     studies = studies[studies.net_kw.notna() & (studies.net_kw >= 0)].sort_values("study_date") \
         .drop_duplicates(["region", "q_id"], keep="last")
@@ -221,15 +273,30 @@ def main():
     near, p0 = sim.near_matrix(techs), float(y.mean())
     resolved = np.where(cp.s.to_numpy() < 2)[0]
     log(f"similarity database: {H.n:,} requests ({len(resolved):,} resolved), {cp.cost.notna().sum():,} with a study "
-        f"cost, {cp.kv.notna().sum():,} with POI voltage, {cp.lat.notna().sum():,} located; tuning weights")
+        f"cost, {cp.kv.notna().sum():,} with POI voltage, {cp.lat.notna().sum():,} located, {cp.crowd.notna().sum():,} "
+        "with substation crowding at filing; tuning weights")
+    # crowding at filing vs outcome (resolved requests), overall and by region, for claim C29
+    rc = cp[cp.s < 2].assign(cbin=pd.cut(cp.crowd, CROWD_BINS, labels=CROWD_LABELS))
+    crowd_tab = {"labels": CROWD_LABELS, "n": rc.groupby("cbin", observed=False).size().astype(int).tolist(),
+                 "built": rc.groupby("cbin", observed=False).o.mean().round(3).fillna(0).tolist(),
+                 "by_region": {r: [None if pd.isna(v) else round(float(v), 3) for v in
+                                   g.groupby("cbin", observed=False).o.mean().reindex(CROWD_LABELS)]
+                               for r, g in rc.groupby("region")},
+                 "n_unknown": int(rc.crowd.isna().sum())}
+    log(f"built share by crowding at filing: {dict(zip(CROWD_LABELS, crowd_tab['built']))}")
     # tuning takes ~10 min, so the chosen weights are cached; rerun with --tune after the data changes
+    # A retune must be checked on the out-of-time AUC too (validation below): in Nov 2026 a fresh random search
+    # matched the in-sample AUC but scored 0.633 out of time against 0.666 for the cached weights, so it was not adopted.
     cache = PROCESSED / "similarity_weights.json"
     if "--tune" in sys.argv or not cache.exists():
         w, k, auc_tune = sim.tune(H, y, near, p0, candidates=resolved, log=log)
-        cache.write_text(json.dumps({"weights": w, "k": int(k), "auc_tuning_sample": auc_tune}, indent=1))
+        tw_note = "random search + coordinate refinement (similarity.tune)"
+        cache.write_text(json.dumps({"weights": w, "k": int(k), "auc_tuning_sample": auc_tune, "note": tw_note}, indent=1))
     else:
         tw = json.loads(cache.read_text())
         w, k, auc_tune = tw["weights"], tw["k"], tw["auc_tuning_sample"]
+        w = {f: float(w.get(f, 0.0)) for f in sim.FEATS}
+        tw_note = tw.get("note", "random search + coordinate refinement (similarity.tune)")
         log(f"  using cached weights from {cache.name} (rerun with --tune to retune)")
     # K: the largest neighbour count within 0.01 AUC of the best. AUC barely moves with K, but with few
     # neighbours one project's score jumps when an input changes slightly (one neighbour swaps in or out).
@@ -242,15 +309,28 @@ def main():
     # validation: queries are resolved requests (known outcome); the database is everything else
     yb = y >= 0.5
     yr_ = cp.q_year.to_numpy()
-    p_all = sim.score_queries(H, y, resolved, [w], near, p0, ks=ks)[0][k]
+    every = np.arange(H.n)
+    p_every = sim.score_queries(H, y, every, [w], near, p0, ks=ks)[0][k]
+    p_all = p_every[resolved]
+    p_nocrowd = sim.score_queries(H, y, resolved, [{**w, "crowd": 0.0}], near, p0, ks=ks)[0][k]
     old_i, new_i = np.where(yr_ <= 2014)[0], np.intersect1d(np.where(yr_ >= 2015)[0], resolved)
-    p_oot = sim.score_queries(H, y, new_i, [w], near, float(y[old_i].mean()), pool=old_i, ks=ks)[0][k]
+    p_oot, p_oot_nc = sim.score_queries(H, y, new_i, [w, {**w, "crowd": 0.0}], near, float(y[old_i].mean()),
+                                        pool=old_i, ks=ks)
+    p_oot, p_oot_nc = p_oot[k], p_oot_nc[k]
+    # calibration: every past request, still-active ones at their stage odds (resolved-only validation sets
+    # skew to early withdrawals in recent cohorts and would bias it down)
+    cal0 = calibration(p_every, y)
+    new_all = np.where(yr_ >= 2015)[0]
+    p_oot_all = sim.score_queries(H, y, new_all, [w], near, float(y[old_i].mean()), pool=old_i, ks=ks)[0][k]
     cost_i = np.intersect1d(np.where(cp.cost.notna().to_numpy())[0], resolved)
     p_cost = sim.score_queries(H, y, cost_i, [w, {**w, "cost": 0.0}], near, p0, ks=ks)
     ia_all = np.where(cp.ia.to_numpy())[0]
     ia_i = np.intersect1d(ia_all, resolved)
     p0_ia = float(y[ia_all].mean())
-    p_ia = sim.score_queries(H, y, ia_i, [w], near, p0_ia, pool=ia_all, ks=ks)[0][k]
+    p_ia_every = sim.score_queries(H, y, ia_all, [w], near, p0_ia, pool=ia_all, ks=ks)[0][k]
+    p_ia = p_ia_every[np.isin(ia_all, ia_i)]
+    cal_ia = calibration(p_ia_every, y[ia_all])
+    log(f"  calibration: from application {cal0}, after IA {cal_ia}")
     yr_res = y[resolved]
     dec = pd.qcut(pd.Series(p_all).rank(method="first"), 10, labels=False).to_numpy()
     sim_val = {
@@ -266,12 +346,23 @@ def main():
         "auc_cost_without": round(sim.auc(yb[cost_i], p_cost[1][k]), 3),
         "n_ia": int(len(ia_i)), "auc_ia": round(sim.auc(yb[ia_i], p_ia), 3),
         "auc_logistic_cv": validation["auc_cv"],
+        "n_crowd": int(cp.crowd.notna().sum()), "auc_no_crowd": round(sim.auc(yb[resolved], p_nocrowd), 3),
+        "auc_oot_no_crowd": round(sim.auc(yb[new_i], p_oot_nc), 3),
+        "weights_note": tw_note,
+        "cal": cal0, "cal_ia": cal_ia,
+        "calibration_all_raw": deciles(p_every, y), "calibration_all": deciles(apply_cal(p_every, cal0), y),
+        "oot_all_n": int(len(new_all)), "oot_all_actual": round(float(y[new_all].mean()), 3),
+        "oot_all_pred_raw": round(float(p_oot_all.mean()), 3),
+        "oot_all_pred_cal": round(float(apply_cal(p_oot_all, cal0).mean()), 3),
+        "mean_all_actual": round(float(y.mean()), 3), "mean_all_pred_raw": round(float(p_every.mean()), 3),
+        "mean_all_pred_cal": round(float(apply_cal(p_every, cal0).mean()), 3),
     }
     typ = {"mw": round(float(cp.mw.median()), 0), "kv": round(float(cp.kv.median()), 0),
-           "cost": round(float(cp.cost.median()), 1)}
+           "cost": round(float(cp.cost.median()), 1), "crowd": round(float(cp.crowd.median()), 2)}
     log(f"similarity: weights {w}, K={k}; validation {sim_val}")
     knn = {"feats": sim.FEATS, "weights": w, "k": int(k), "m": sim.SHRINK_M, "p0": round(p0, 4), "p0_ia": round(p0_ia, 4),
            "year_cap": sim.YEAR_CAP, "geo_km": sim.GEO_KM, "missing": sim.MISSING, "tech_near": sim.TECH_NEAR,
+           "crowd_offset": sim.CROWD_OFFSET, "crowd_min_cap": CROWD_MIN_CAP, "cal": cal0, "cal_ia": cal_ia,
            "typical": typ, "validation": sim_val}
 
     rnd = lambda s, k: [None if pd.isna(v) else round(float(v), k) for v in s]  # noqa: E731
@@ -282,7 +373,7 @@ def main():
              "s": cp.s.astype(int).tolist(), "o": rnd(cp.o, 3),
              "yr": rnd(cp.yrs, 1), "iac": rnd(cp.iac, 1), "lat": rnd(cp.lat, 2), "lon": rnd(cp.lon, 2),
              "sib": cp.sib.astype(int).tolist(), "ord": cp.ord.astype(int).tolist(), "ia": cp.ia.astype(int).tolist(),
-             "cost": rnd(cp.cost, 1), "st": txt(lb.loc[cp.index, "state"]), "poi": txt(lb.loc[cp.index, "poi_name"]),
+             "cost": rnd(cp.cost, 1), "cr": rnd(cp.crowd, 2), "st": txt(lb.loc[cp.index, "state"]), "poi": txt(lb.loc[cp.index, "poi_name"]),
              "name": txt(lb.loc[cp.index, "project_name"])}
 
     # county ordinance lookup for the page, keyed like buses.json ("ST|County")
@@ -309,7 +400,7 @@ def main():
     (MAP_DATA / "comps.json").write_text(json.dumps(comps, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     (PROCESSED / "project_model.json").write_text(json.dumps(
         {**{k: score[k] for k in ("m0", "m_ia", "cost", "permits", "priors", "typical", "validation", "knn")},
-         "n_after_ia": int(len(ci)), "n_comps": int(len(cp)),
+         "n_after_ia": int(len(ci)), "n_comps": int(len(cp)), "crowding": crowd_tab,
          "n_ordinance_counties": {k: len(v) for k, v in ords.items()},
          "n_restrictive_counties": {k: sum(1 for x in v.values() if x == 2) for k, v in ords.items()}}, indent=1))
     log(f"saved score.json ({(MAP_DATA / 'score.json').stat().st_size / 1e3:.0f} kB), comps.json "

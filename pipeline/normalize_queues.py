@@ -5,7 +5,11 @@ Policy
 - LBNL (end-2025) covers the non-ISO West and Southeast, and backfills active LBNL projects whose
   ID never appears in an ISO's full-history live file (e.g. CAISO Cluster 15, which CAISO
   publishes outside its Public Queue Report).
-Output: data/interim/queue_projects.parquet
+- Queue changes since end-2025: LBNL requests active at end-2025 that the ISO's full-history live file
+  still lists, but no longer as active, left the queue in 2026 (withdrawn or completed). Only ISOs
+  whose live files carry their history (CAISO, MISO, NYISO, PJM, ISO-NE) can be checked this way.
+Output: data/interim/queue_projects.parquet, data/interim/queue_left.parquet
+        (python -I pipeline/normalize_queues.py changes   writes only the second)
 """
 import json
 import re
@@ -249,13 +253,35 @@ def lbnl():
         fips=pd.to_numeric(a.fips_code, errors="coerce").values, utility=a.utility.values)
 
 
+def left_since_lbnl(lb, live):
+    """LBNL requests active at end-2025 that their ISO's live file lists, but no longer as active."""
+    out = []
+    for iso, (df, hist) in live.items():
+        if hist:
+            gone = lb[(lb.iso == iso) & lb.queue_id.isin(hist) & ~lb.queue_id.isin(set(df.queue_id))].copy()
+            out.append(gone)
+            log(f"{iso}: {len(gone)} requests active at end-2025 have left the queue since")
+    left = pd.concat(out, ignore_index=True)
+    left = left[left.mw.fillna(0) > 0]
+    for c in ("project_name", "poi_name", "county", "entity", "status_raw", "queue_id", "type", "utility"):
+        left[c] = left[c].astype("string")
+    left["uid"] = left.iso + ":" + left.queue_id
+    left = left.drop_duplicates("uid")
+    left.to_parquet(INTERIM / "queue_left.parquet", index=False)
+    log(f"left since end-2025: {len(left):,} requests ({left.mw.sum() / 1e3:,.1f} GW)")
+    return left
+
+
 def main():
     readers = {"CAISO": caiso, "MISO": miso, "SPP": spp, "NYISO": nyiso, "PJM": pjm,
                "ERCOT": ercot, "ISO-NE": isone}
     lb = lbnl()
+    live = {iso: fn() for iso, fn in readers.items()}
+    left_since_lbnl(lb, live)
+    if "changes" in sys.argv:
+        return
     out = []
-    for iso, fn in readers.items():
-        df, hist = fn()
+    for iso, (df, hist) in live.items():
         df["source"] = f"{iso} live queue (Oct 2026)"
         out.append(df)
         if hist:

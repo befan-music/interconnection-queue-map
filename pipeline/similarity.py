@@ -16,9 +16,14 @@ each about 0 for "same" and 1 for "clearly different" (capped at 2):
     ord         county siting ordinance for solar and wind (none / ordinance / restrictive), / 2
     cost        network-upgrade cost from the developer's study: |ln((a+5)/(b+5))| / ln 3;
                 1 when the past project has no study on record; unused when the developer gives none
+    crowd       substation crowding at filing: (MW of earlier requests still active at the same substation
+                + own MW) / the substation's N-1 branch capacity; |log2((a+0.25)/(b+0.25))|,
+                0.5 when either is unknown. Only uses what was known when the request was filed.
 
 The K nearest past projects give the outcome:
     P(reach operation) = (built among the K nearest + M x base rate) / (K + M)
+A two-parameter logistic recalibration (fitted on the leave-cluster-out predictions, with still-active
+requests at their stage odds) maps that share onto observed outcomes.
 
 Weights and K are tuned on the history itself: each past project is scored from all the others,
 leaving out its own filing cluster (same county and technology within a year, so duplicate filings
@@ -27,11 +32,12 @@ win. The page (map/index.html, function knnScore) computes the same distance; ke
 """
 import numpy as np
 
-FEATS = ["region", "tech", "size", "kv", "geo", "year", "sib", "ord", "cost"]
+FEATS = ["region", "tech", "size", "kv", "geo", "year", "sib", "ord", "cost", "crowd"]
 TECH_NEAR = [("Solar", "Solar+Storage"), ("Storage", "Solar+Storage"), ("Wind", "Offshore wind"), ("Gas", "Coal/oil")]
 YEAR_CAP = 2019
 GEO_KM = 250
-MISSING = {"kv": 0.5, "geo": 1.0, "cost": 1.0}
+CROWD_OFFSET = 0.25
+MISSING = {"kv": 0.5, "geo": 1.0, "cost": 1.0, "crowd": 0.5}
 SHRINK_M = 3
 KS = (25, 50, 100)
 CLUSTER_DAYS = 365
@@ -40,7 +46,8 @@ LN2, LN3 = np.log(2), np.log(3)
 
 class Table:
     """Column arrays of past (or query) projects. df needs: region, tech, mw, kv, lat, lon, q_year,
-    sib (0/1/2), ord (-1 n/a, 0/1/2), cost ($/kW or NaN), cty (int code, -1 unknown), day (int)."""
+    sib (0/1/2), ord (-1 n/a, 0/1/2), cost ($/kW or NaN), crowd (ratio or NaN), cty (int code, -1
+    unknown), day (int)."""
 
     def __init__(self, df, regions, techs):
         self.n = len(df)
@@ -52,6 +59,7 @@ class Table:
         self.yr = np.minimum(df.q_year.to_numpy(float), YEAR_CAP)
         self.sib, self.ord = df.sib.to_numpy(float), df.ord.to_numpy(float)
         self.lcost = np.log(df.cost.to_numpy(float) + 5)
+        self.lcr = np.log(df.crowd.to_numpy(float) + CROWD_OFFSET)
         self.cty, self.day = df.cty.to_numpy(int), df.day.to_numpy(int)
 
     def take(self, idx):
@@ -90,6 +98,8 @@ def feature_dists(q, h, near):
         f["ord"] = np.where(both, np.abs(q.ord[:, None] - h.ord[None, :]) / 2, 0)
         c = np.abs(q.lcost[:, None] - h.lcost[None, :]) / LN3
         f["cost"] = np.where(~np.isnan(q.lcost)[:, None], np.where(np.isnan(c), MISSING["cost"], np.minimum(2, c)), 0)
+        cr = np.abs(q.lcr[:, None] - h.lcr[None, :]) / LN2
+        f["crowd"] = np.where(np.isnan(cr), MISSING["crowd"], np.minimum(2, cr))
     return {k: v.astype(np.float32) for k, v in f.items()}
 
 

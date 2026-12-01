@@ -260,6 +260,10 @@ table.cmp th { padding: 4px 6px; }
 table.cmp td { padding: 6px; vertical-align: middle; }
 table.cmp { table-layout: fixed; }
 table.cmp th:first-child { width: 48%; }
+table.cmp.c5 th:first-child { width: 33%; }
+table.cmp.c4 th:first-child { width: 40%; }
+table.cmp.c4 th, table.cmp.c5 th { letter-spacing: 0; font-size: 10.5px; padding: 4px; }
+table.cmp.c4 td, table.cmp.c5 td { padding: 6px 4px; }
 table.cmp td:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; }
 table.cmp .nm b, table.cmp .nm small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 table.cmp tbody tr { cursor: pointer; }
@@ -299,6 +303,20 @@ table.cmp tbody tr:hover, table.cmp tbody tr.on { background: var(--panel-2); }
 .drv .axis::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
 .drv .axis span { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
 .drv .num { text-align: right; }
+/* ---- applicant sections: size table, cash table, options, queue changes ---- */
+table.mini { table-layout: fixed; font-size: 12.5px; }
+table.mini th, table.mini td { padding: 4px 6px; }
+table.mini td + td, table.mini th + th { text-align: right; }
+table.mini tr.on td { background: var(--panel-2); font-weight: 600; }
+.levers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.levers li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; font-size: 12.5px; }
+.levers li b { font-weight: 600; }
+.levers li small { grid-column: 1; color: var(--muted); font-size: 11.5px; }
+.levers li .linkbtn { grid-row: span 2; }
+.chg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.chg .up { color: var(--bad); } .chg .down { color: var(--good); }
+.ghost { border: 1px solid var(--rule); background: var(--panel-2); border-radius: 8px; padding: 8px 10px; font-weight: 600; font-size: 12.5px; }
+.ghost[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .print-only { display: none; }
 .loading { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: var(--bg); }
 .loading div { display: grid; gap: 6px; justify-items: center; color: var(--muted); }
@@ -433,7 +451,7 @@ function polyGeom(parts) {
 }
 
 async function load() {
-  const names = ["meta", "buses", "lines", "queue", "plants", "context", "claims", "risk", "score", "comps"];
+  const names = ["meta", "buses", "lines", "queue", "plants", "context", "claims", "risk", "score", "comps", "changes"];
   const res = await Promise.all(names.map((n) => fetch(`data/${n}.json`).then((r) => { if (!r.ok) throw new Error(n); return r.json(); })));
   names.forEach((n, i) => D[n] = res[i]);
   const B = D.buses, Q = D.queue, P = D.plants, L = D.lines;
@@ -442,6 +460,7 @@ async function load() {
   L.idx = new Map(L.id.map((id, i) => [id, i]));
   B.proj = new Map(); Q.node.forEach((nd, i) => { if (!B.proj.has(nd)) B.proj.set(nd, []); B.proj.get(nd).push(i); });
   B.plants = new Map(); P.node.forEach((nd, i) => { if (!B.plants.has(nd)) B.plants.set(nd, []); B.plants.get(nd).push(i); });
+  B.left = new Map(); D.changes.node.forEach((nd, k) => { if (!B.left.has(nd)) B.left.set(nd, []); B.left.get(nd).push(k); });
   const m = D.risk.meta.miso;
   B.poiM = B.kv.map((kv) => { let k = 0, best = Infinity; m.kv.forEach((v, j) => { const d = Math.abs(Math.log(v / Math.max(kv || 115, 60))); if (d < best) { best = d; k = j; } }); return m.add_position_baah_musd[k]; });
 }
@@ -682,10 +701,60 @@ function showBus(i) {
   openInspector(head, body);
 }
 
+// MISO MTEP24 unit cost at the nearest listed voltage (C23)
+const unitCost = (kv, tab) => { const m = D.risk.meta.miso; let k = 0, best = Infinity; m.kv.forEach((v, j) => { const d = Math.abs(Math.log(v / Math.max(kv || 115, 60))); if (d < best) { best = d; k = j; } }); return tab[k]; };
+
+// ---------------- applicant helpers: fit at any size, service type, large load, all-in cost ----------------
+const isLoad = () => SC.tech === "Large load";
+const AP = () => D.meta.applicant;
+function ndCdf(x) {   // standard normal CDF (Abramowitz-Stegun 7.1.26)
+  const z = Math.abs(x) / Math.SQRT2, t = 1 / (1 + 0.3275911 * z);
+  const erf = 1 - t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * Math.exp(-z * z);
+  return 0.5 * (1 + Math.sign(x) * erf);
+}
+function logInterp(xs, ys, x) {   // ys given at sizes xs (MW), interpolated in log MW, flat beyond the ends
+  if (x <= xs[0]) return ys[0];
+  if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  let k = 1; while (xs[k] < x) k++;
+  const t = (Math.log(x) - Math.log(xs[k - 1])) / (Math.log(xs[k]) - Math.log(xs[k - 1]));
+  return ys[k - 1] + t * (ys[k] - ys[k - 1]);
+}
+function eqMw(i, mw) {
+  // NRIS is screened against the stricter deliverability headroom: count the project as larger by that ratio
+  const B = D.buses;
+  return SC.svc === "NRIS" && B.hGd[i] > 0 && B.hG[i] > 0 ? mw * Math.max(1, B.hG[i] / B.hGd[i]) : mw;
+}
+const fitGen = (i, mw = SC.mw) => D.risk.fit[i] ? logInterp(D.risk.sizes, D.risk.fit[i], eqMw(i, mw)) / 100 : null;
+function fitLoad(i, mw = SC.mw) {
+  const h = D.buses.hLq[i];
+  return h == null ? null : h <= 0 ? 0 : 1 - ndCdf(Math.log(mw / h) / AP().load_sigma);
+}
+const fitOf = (i, mw = SC.mw) => isLoad() ? fitLoad(i, mw) : fitGen(i, mw);
+function roomOf(i) {
+  // MW free after the queue: load at summer peak; generation energy-only, or scaled to the deliverability screen for NRIS
+  const B = D.buses;
+  if (isLoad()) return B.hLq[i];
+  return SC.svc === "NRIS" && B.hGd[i] > 0 && B.hG[i] > 0 ? B.hGq[i] * Math.min(1, B.hGd[i] / B.hG[i]) : B.hGq[i];
+}
+function tieMusd(i, km) {   // line from the project (or load) to the substation
+  return km > 0 ? AP().gen_tie_route_factor * km / 1.609 * unitCost(D.buses.kv[i], D.risk.meta.miso.new_line_musd_per_mile) : 0;
+}
+function costAll(i, mw = SC.mw, km = 0) {
+  // all-in $/kW = network upgrades (the developer's study, else the atlas estimate at this size) + substation position + line
+  const R = D.risk, B = D.buses;
+  const atlas = R.net[i] ? logInterp(R.sizes, R.net[i], mw) : 0;
+  const net = isLoad() ? 0 : SC.cost != null ? SC.cost : atlas;
+  const poi = B.poiM[i] * 1e6 / (mw * 1e3), tieM = tieMusd(i, km), tie = tieM * 1e6 / (mw * 1e3);
+  const [q25, q75] = R.meta.residual_iqr;
+  return { net, poi, tie, tieM, kw: net + poi + tie, usdM: (net + poi + tie) * mw / 1000, own: SC.cost != null && !isLoad(),
+    lo: poi + tie + (SC.cost != null ? net : net * q25), hi: poi + tie + (SC.cost != null ? net : net * q75) };
+}
+const siteOf = (i) => SITES.find((s) => s.bus === i) || { bus: i, km: 0 };
+
 function upgradeExposure(i, P) {
   // lines our model says a P MW project here would overload, priced with MISO MTEP24 unit costs
   const R = D.risk, L = D.lines, m = R.meta.miso, con = R.con[i] || [];
-  const unit = (kv, tab) => { let k = 0, best = Infinity; m.kv.forEach((v, j) => { const d = Math.abs(Math.log(v / Math.max(kv, 60))); if (d < best) { best = d; k = j; } }); return tab[k]; };
+  const unit = unitCost;
   const items = [];
   for (const [lid, margin, dfp] of con) {
     if (margin >= P) continue;
@@ -819,7 +888,12 @@ function renderMethod() {
     <li><b>Queue ahead.</b> Every active request at the substation is simulated 10,000 times with its regional, stage-specific odds of being built. Together with a model-error allowance, this gives the chance that the project still fits.</li>
     <li><b>Lines to upgrade.</b> For the chosen size, our model lists which of the five tightest lines would overload and prices a reconductor or new line with MISO unit costs, split with queued projects that also overload it.</li>
     <li><b>Grade.</b> Risk index = 100 minus a weighted score (default: cost 35%, time 30%, capacity 35%). A under 25, B 25–40, C 40–55, D 55–70, E 70+.</li>
-    <li><b>Score my project.</b> The chance that one project reaches operation, from what happened to 19,761 past requests (C24), the study cost (C25), permit status (C26) and three marked assumptions (C27).</li>
+    <li><b>Score my project.</b> The chance that one project reaches operation, from the most similar of ${fmt(D.score.knn.validation.n)} past requests (C28), including how crowded their substation was when they filed (C29), recalibrated against observed outcomes; then permit status (C26) and three marked assumptions (C27).</li>
+    <li><b>All-in cost.</b> Network upgrades (your study, else the estimate above at your exact size) + a substation position + the line from your site to the substation, priced per mile at the substation voltage with a 1.2 routing factor (C30).</li>
+    <li><b>What makes it work.</b> The largest size that fits with even odds, energy-only service, the best other substation within 40 km, and the largest line upgrade the project would trigger with the MW queued behind it.</li>
+    <li><b>Cash at risk.</b> Deposits held and withdrawal penalties at each gate under FERC Order 2023's pro forma procedures, applied to the estimated upgrade cost (C32). ISO tariffs differ; ERCOT is not covered.</li>
+    <li><b>Queue changes.</b> New requests dated 2026, and requests active at the end of 2025 that have since left the ISO queue (C31). Watched substations are remembered in your browser only.</li>
+    <li><b>Large load.</b> Peak headroom after the queue, the chance the load fits, connection and line cost; no completion odds, since loads do not go through the generator queue.</li>
   </ul>
   <h3>What it cannot see yet</h3>
   <ul>
@@ -878,7 +952,8 @@ function openClaimFromHash() {
 // ---------------- project risk score ----------------
 // Model: pipeline/project_model.py (claims C24-C26). Every input is a log-odds term, shown as a driver.
 const STAGES = ["Not filed yet", "Early study", "Late study", "IA signed", "Construction"];
-const TECHS = [["Solar", "Solar"], ["Wind", "Wind"], ["Storage", "Storage"], ["Solar+Storage", "Solar + storage"], ["Gas", "Gas"], ["Offshore wind", "Offshore wind"], ["Other/hybrid", "Other"]];
+const TECHS = [["Solar", "Solar"], ["Wind", "Wind"], ["Storage", "Storage"], ["Solar+Storage", "Solar + storage"], ["Gas", "Gas"], ["Offshore wind", "Offshore wind"], ["Other/hybrid", "Other"], ["Large load", "Large load (data center)"]];
+const HYBRIDABLE = ["Solar", "Wind", "Solar+Storage", "Offshore wind", "Other/hybrid"];
 const SEGS = [["permits", "Permits", ["Not started", "Applied", "Approved"]],
   ["opposition", "Local opposition", ["None known", "Some concerns", "Organized / litigation"]],
   ["offtake", "Offtake", ["None", "Negotiating", "Signed"]]];
@@ -886,8 +961,9 @@ const SIB_LEVEL = { "0": "none", "1–2": "1-2", "3+": "3+" };
 const ORD_NAME = ["none on record", "ordinance", "restrictive"];
 const NOW = new Date(), NOW_Y = NOW.getFullYear(), NOW_F = NOW_Y + NOW.getMonth() / 12;
 // the developer's project, filled in step 1; bus = the substation picked in step 2
-const SC = { name: "", bus: null, tech: "Solar", mw: 200, stage: "Early study", qy: NOW_Y, target: NOW_Y + 4, cost: null,
-  permits: "Not started", opposition: "None known", offtake: "None", sib: "0" };
+// inq: already in a queue (then stage, queue year and study cost apply); svc: ERIS (energy-only) or NRIS
+const SC = { name: "", bus: null, tech: "Solar", mw: 200, stage: "Not filed yet", qy: NOW_Y, target: NOW_Y + 4, cost: null,
+  permits: "Not started", opposition: "None known", offtake: "None", sib: "0", svc: "ERIS", inq: false };
 let step = 1;
 const sigm = (x) => 1 / (1 + Math.exp(-x));
 const binIdx = (v, bins) => { const k = bins.findIndex((b) => v <= b); return k < 0 ? bins.length : k; };
@@ -913,36 +989,94 @@ function goStep(n) {
   $("#railBody").scrollTop = 0;
 }
 
-// step 1: the project
+// step 1: the project. Fields for projects already in a queue (stage, queue year, study cost) show only when asked;
+// generation-only fields (service, permits, opposition, offtake) hide for a large load.
+function segHtml(k, t, vals, info = "") {
+  return `<div class="segf"><span class="eyebrow-row">${esc(t)}${info ? `<button class="info" data-info="${info}" aria-label="About ${esc(t)}">i</button>` : ""}</span>
+    <div class="seg" role="group" aria-label="${esc(t)}">${vals.map(([v, lab]) =>
+    `<button type="button" data-seg="${k}" data-v="${esc(v)}" aria-pressed="${String(SC[k]) === String(v)}">${esc(lab)}</button>`).join("")}</div></div>`;
+}
 function renderProjectForm() {
   const opt = (arr, v) => arr.map(([k, t]) => `<option value="${esc(k)}"${k === v ? " selected" : ""}>${esc(t)}</option>`).join("");
+  const load = isLoad();
   $("#projForm").innerHTML = `
     <div class="f1"><label>Project name<input type="text" id="sName" placeholder="optional" value="${esc(SC.name)}" autocomplete="off"></label></div>
     <div class="f2">
       <label>Technology<select id="sTech">${opt(TECHS, SC.tech)}</select></label>
       <label>Size, MW<input type="number" id="sMw" min="1" max="5000" value="${SC.mw}"></label>
-      <label>Stage<select id="sStage">${opt(STAGES.map((s) => [s, s]), SC.stage)}</select></label>
-      <label>In queue since<input type="number" id="sQy" min="2000" max="${NOW_Y + 1}" value="${SC.qy}"></label>
       <label>Target online<input type="number" id="sTarget" min="${NOW_Y}" max="2050" value="${SC.target}"></label>
-      <label>Study cost, $/kW<input type="number" id="sCost" min="0" placeholder="unknown" value="${SC.cost ?? ""}"></label>
+      ${load ? "" : segHtml("svc", "Service", [["ERIS", "Energy only"], ["NRIS", "Full (NRIS)"]], "service")}
     </div>
-    ${SEGS.map(([k, t, vals]) => `<div class="segf"><span>${esc(t)}</span><div class="seg" role="group" aria-label="${esc(t)}">${vals.map((v) =>
-      `<button type="button" data-seg="${k}" data-v="${esc(v)}" aria-pressed="${SC[k] === v}">${esc(v)}</button>`).join("")}</div></div>`).join("")}
-    <button class="cta" data-goto="2">Next: location →</button>`;
-  const num = (id) => { const v = $(id).value.trim(); return v === "" || Number.isNaN(+v) ? null : +v; };
+    ${load ? "" : segHtml("inq", "Already in a queue?", [[false, "No"], [true, "Yes"]], "inqueue")}
+    ${SC.inq && !load ? `<div class="f2">
+      <label>Stage<select id="sStage">${opt(STAGES.slice(1).map((s) => [s, s]), SC.stage)}</select></label>
+      <label>In queue since<input type="number" id="sQy" min="2000" max="${NOW_Y + 1}" value="${SC.qy}"></label>
+      <label>Study cost, $/kW<input type="number" id="sCost" min="0" placeholder="unknown" value="${SC.cost ?? ""}"></label>
+    </div>` : ""}
+    ${load ? "" : SEGS.map(([k, t, vals]) => segHtml(k, t, vals.map((v) => [v, v]))).join("")}
+    <div class="btn-row"><button class="linkbtn" id="sReset">Start over</button><button class="cta" data-goto="2">Next: location →</button></div>`;
+  const num = (id) => { const el = $(id); if (!el) return null; const v = el.value.trim(); return v === "" || Number.isNaN(+v) ? null : +v; };
   const sync = () => {
-    const before = sizeIdx();
-    SC.name = $("#sName").value.trim(); SC.tech = $("#sTech").value; SC.mw = Math.max(1, num("#sMw") || 1); SC.stage = $("#sStage").value;
-    SC.qy = num("#sQy") ?? NOW_Y; SC.target = num("#sTarget") ?? NOW_Y + 4; SC.cost = num("#sCost");
+    const before = sizeIdx(), wasLoad = load;
+    SC.name = $("#sName").value.trim(); SC.tech = $("#sTech").value; SC.mw = Math.max(1, num("#sMw") || 1);
+    SC.target = num("#sTarget") ?? NOW_Y + 4;
+    if (SC.inq && !isLoad()) { SC.stage = $("#sStage")?.value || "Early study"; SC.qy = num("#sQy") ?? NOW_Y; SC.cost = num("#sCost"); }
+    else { SC.stage = "Not filed yet"; SC.qy = NOW_Y; SC.cost = null; }
+    saveState();
+    if (isLoad() !== wasLoad) { renderProjectForm(); setLens(isLoad() ? "load" : "risk"); return; }
     if (sizeIdx() !== before) updateRisk(); else renderKey();   // the map is coloured for this project size
   };
-  for (const id of ["#sName", "#sTech", "#sMw", "#sStage", "#sQy", "#sTarget", "#sCost"]) $(id).addEventListener("change", sync);
+  for (const id of ["#sName", "#sTech", "#sMw", "#sStage", "#sQy", "#sTarget", "#sCost"]) $(id)?.addEventListener("change", sync);
   $("#sMw").addEventListener("input", sync);
-  $("#projForm").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-seg]"); if (!b) return;
-    SC[b.dataset.seg] = b.dataset.v;
-    b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-  });
+  $("#sReset").onclick = () => {
+    store.del(STORE_PROJECT); Object.assign(SC, SC0); SITES.length = 0; drawPins(); markSel(); setLens("risk"); updateRisk(); renderProjectForm(); goStep(1);
+  };
+}
+// segmented answers (event delegation, so it survives re-rendering the form)
+function onSeg(e) {
+  const b = e.target.closest("[data-seg]"); if (!b) return;
+  const k = b.dataset.seg, v = b.dataset.v;
+  SC[k] = k === "inq" ? v === "true" : v;
+  if (k === "inq") { if (SC.inq && SC.stage === "Not filed yet") SC.stage = "Early study"; if (!SC.inq) { SC.stage = "Not filed yet"; SC.qy = NOW_Y; SC.cost = null; } renderProjectForm(); }
+  else b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  saveState();
+}
+
+// ---- remembered in this browser only: the project, its sites, and watched substations ----
+const STORE_PROJECT = "atlas.project.v1", STORE_WATCH = "atlas.watch.v1";
+const SC0 = { ...SC };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (err) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (err) { /* private window: not remembered */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (err) { /* ignore */ } },
+};
+function saveState() {
+  const B = D.buses;
+  store.set(STORE_PROJECT, { sc: { ...SC, bus: SC.bus == null ? null : B.id[SC.bus] },
+    sites: SITES.map((s) => ({ id: B.id[s.bus], from: s.from, km: s.km, lat: s.lat, lon: s.lon })) });
+}
+function restoreState() {
+  const st = store.get(STORE_PROJECT); if (!st || !st.sc) return;
+  const B = D.buses;
+  for (const k of Object.keys(SC0)) if (k !== "bus" && st.sc[k] !== undefined) SC[k] = st.sc[k];
+  if (!TECHS.some((t) => t[0] === SC.tech)) SC.tech = SC0.tech;
+  (st.sites || []).forEach((s) => { const i = B.idx.get(s.id); if (i != null && D.risk.net[i] && SITES.length < MAX_SITES) SITES.push({ bus: i, from: s.from, km: s.km || 0, lat: s.lat, lon: s.lon }); });
+  const sel = B.idx.get(st.sc.bus); SC.bus = sel != null && SITES.some((s) => s.bus === sel) ? sel : SITES[0]?.bus ?? null;
+}
+function busUids(i) { return (D.buses.proj.get(D.buses.id[i]) || []).map((k) => D.queue.uid[k]); }
+function changesAt(i) {
+  // new filings dated this year or later, requests that left since LBNL's end-2025 snapshot, and changes since watching
+  const B = D.buses, Q = D.queue, id = B.id[i];
+  const nw = (B.proj.get(id) || []).filter((k) => Q.qd[k] >= 2026), left = B.left.get(id) || [];
+  const w = (store.get(STORE_WATCH) || {})[id];
+  let since = null;
+  if (w) { const now = new Set(busUids(i)), was = new Set(w.u); since = { d: w.d, add: [...now].filter((u) => !was.has(u)).length, gone: [...was].filter((u) => !now.has(u)).length }; }
+  return { nw, left, since, watched: !!w };
+}
+function toggleWatch(i) {
+  const id = D.buses.id[i], w = store.get(STORE_WATCH) || {};
+  if (w[id]) delete w[id]; else w[id] = { d: NOW.toISOString().slice(0, 10), u: busUids(i) };
+  store.set(STORE_WATCH, w);
 }
 
 // step 2: locations. A place (typed or clicked) connects at the nearest modelled substation of 100 kV or more.
@@ -956,18 +1090,20 @@ function nearestBus(lat, lon) {
   }
   return best < 0 ? null : { i: best, km: Math.hypot((B.lat[best] - lat) * 111, (B.lon[best] - lon) * 111 * cos) };
 }
-function addSite(i, from = null, km = 0) {
+function addSite(i, from = null, km = 0, lat = null, lon = null) {
+  // a site = the substation it connects at, plus where the project itself sits (for the line to the substation)
   const B = D.buses;
   if (!D.risk.net[i]) {   // not in the power-flow model: use the nearest substation that is
     const n = nearestBus(B.lat[i], B.lon[i]); if (!n) return;
-    from = from || B.name[i]; km = n.km; i = n.i;
+    from = from || B.name[i]; km = n.km; lat = lat ?? B.lat[i]; lon = lon ?? B.lon[i]; i = n.i;
   }
   D.siteMsg = "";
   if (!SITES.some((s) => s.bus === i)) {
     if (SITES.length >= MAX_SITES) { D.siteMsg = `Up to ${MAX_SITES} locations: remove one to add another.`; goStep(2); return; }
-    SITES.push({ bus: i, from, km });
+    SITES.push({ bus: i, from, km, lat: lat ?? B.lat[i], lon: lon ?? B.lon[i] });
   }
   SC.bus = i;
+  saveState();
   drawPins(); markSel(i);
   map.flyTo({ center: [B.lon[i], B.lat[i]], zoom: Math.max(map.getZoom(), 8), duration: 600 });
   if (!$("#insp").hidden) showBus(i);
@@ -976,6 +1112,7 @@ function addSite(i, from = null, km = 0) {
 function removeSite(k) {
   const [s] = SITES.splice(k, 1);
   if (s.bus === SC.bus) SC.bus = SITES.length ? SITES[0].bus : null;
+  saveState();
   D.siteMsg = ""; drawPins(); markSel(); goStep(SITES.length ? step : Math.min(step, 2));
 }
 function drawPins() {
@@ -1001,18 +1138,19 @@ function siteLine(s) {
 function renderSiteList() {
   const B = D.buses, el = $("#siteList");
   el.innerHTML = (SITES.length ? `<ol class="sitelist">${SITES.map((s, k) => {
-    const r = scoreCalc(s.bus, false);
+    const p = isLoad() ? fitLoad(s.bus) ?? 0 : scoreCalc(s.bus, false).P, band = isLoad() ? fitBand(p) : bandOf(p);
     return `<li class="${s.bus === SC.bus ? "on" : ""}"><button class="pick" data-site="${k}"><span class="pin-n">${k + 1}</span>
       <span class="nm"><b>${esc(siteName(s))}</b><small>${siteLine(s)}</small></span>
-      <span class="pc num" style="color:var(${bandOf(r.P)})">${pctTxt(r.P)}</span></button>
+      <span class="pc num" style="color:var(${band})" title="${isLoad() ? "chance your load fits" : "chance to reach operation"}">${pctTxt(p)}</span></button>
       <button class="rm" data-rm="${k}" aria-label="Remove ${esc(B.name[s.bus])}">×</button></li>`;
   }).join("")}</ol>` : "") + (D.siteMsg ? `<p class="note">${esc(D.siteMsg)}</p>` : "") +
     (SITES.length ? `<button class="cta" data-goto="3">${SITES.length > 1 ? `Compare ${SITES.length} sites →` : "Score this site →"}</button>` : "");
 }
 const bandOf = (p) => p >= 0.4 ? "--good" : p >= 0.2 ? "--warn" : "--bad";
+const fitBand = (p) => p >= 0.7 ? "--good" : p >= 0.4 ? "--warn" : "--bad";
 function selectSite(k) {
   const s = SITES[k]; if (!s) return;
-  SC.bus = s.bus; drawPins(); markSel(s.bus);
+  SC.bus = s.bus; saveState(); drawPins(); markSel(s.bus);
   map.flyTo({ center: [D.buses.lon[s.bus], D.buses.lat[s.bus]], zoom: Math.max(map.getZoom(), 8), duration: 600 });
   if (step === 3) renderCompare(); else renderSiteList();
 }
@@ -1037,34 +1175,43 @@ function pickHit(h) {
   $("#results").hidden = true; $("#q").value = "";
   if (h.bus != null) return addSite(h.bus);
   const n = nearestBus(h.lat, h.lon);
-  if (n) addSite(n.i, h.label, n.km);
+  if (n) addSite(n.i, h.label, n.km, h.lat, h.lon);
 }
 
 // ---- similarity matching (same distance as pipeline/similarity.py; keep the two in sync) ----
 // The project is compared with every past request that was built or withdrawn; the K most similar
 // give the share that reached operation.
 const SIM_LABEL = { region: "Region", tech: "Technology", size: "Size", kv: "POI voltage", geo: "Location", year: "Filing year",
-  sib: "Filed elsewhere", ord: "County ordinance", cost: "Study cost" };
+  sib: "Filed elsewhere", ord: "County ordinance", cost: "Study cost", crowd: "Substation crowding" };
 const SIB_NUM = { "0": 0, "1–2": 1, "3+": 2 };
 const logit = (p) => Math.log(p / (1 - p));
+// recalibration of the matched share (pipeline/project_model.py): logit(P') = a + b logit(P)
+const cal = (p, c) => c ? sigm(c.a + c.b * logit(Math.min(1 - 1e-4, Math.max(1e-4, p)))) : p;
+function crowdOf(i, mw = SC.mw) {
+  // (queue at the substation + this project) / its N-1 branch capacity: the same ratio past projects are matched on
+  const B = D.buses, K = D.score.knn;
+  return B.n1[i] == null ? null : ((B.q[i] || 0) + mw) / Math.max(B.n1[i], K.crowd_min_cap || 50);
+}
 
 const MIN_REGION_STUDIES = 50;
-function simQuery(i) {
+function simQuery(i, mw = SC.mw) {
   const B = D.buses, C = D.comps, reg = D.risk.regions[D.risk.rg[i]], rg = C.regions.indexOf(reg);
+  const cr = crowdOf(i, mw), off = D.score.knn.crowd_offset ?? 0.25;
   const o = D.score.ordinance[`${B.st[i]}|${B.cty[i]}`] || [0, 0];
   const ord = SC.tech === "Wind" ? o[1] : (SC.tech === "Solar" || SC.tech === "Solar+Storage") ? o[0] : -1;
   // study cost is matched only where the region has cost studies on record (none in CAISO or ERCOT);
   // otherwise every match would be pulled out of the region towards projects that have one
   if (!D.costStudies) { D.costStudies = C.regions.map(() => 0); C.cost.forEach((v, k) => { if (v != null) D.costStudies[C.rg[k]]++; }); }
   const costMatched = SC.cost != null && D.costStudies[rg] >= MIN_REGION_STUDIES;
-  return { reg, rg, t: C.techs.indexOf(SC.tech), lmw: Math.log(SC.mw), lkv: B.kv[i] ? Math.log(B.kv[i]) : NaN,
+  return { reg, rg, t: C.techs.indexOf(SC.tech), lmw: Math.log(mw), lkv: B.kv[i] ? Math.log(B.kv[i]) : NaN,
     lat: B.lat[i], lon: B.lon[i], yr: Math.min(SC.qy, D.score.knn.year_cap), sib: SIB_NUM[SC.sib], ord, costMatched,
-    lcost: costMatched ? Math.log(SC.cost + 5) : NaN };
+    lcost: costMatched ? Math.log(SC.cost + 5) : NaN, cr, lcr: cr == null ? NaN : Math.log(cr + off) };
 }
 function simDists(q) {
   // per-input distance from the project to every past project (0 same, ~1 clearly different, max 2)
   const C = D.comps, K = D.score.knn, n = C.y.length, F = {}, LN2 = Math.log(2), LN3 = Math.log(3);
   for (const f of K.feats) F[f] = new Float32Array(n);
+  if (F.crowd && !C.lcr) C.lcr = Float32Array.from(C.cr || [], (v) => v == null ? NaN : Math.log(v + K.crowd_offset));
   const tn = C.techs.map((name, b) => b === q.t ? 0 : K.tech_near.some(([x, y]) => (C.techs[q.t] === x && name === y) || (C.techs[q.t] === y && name === x)) ? 0.5 : 1);
   const cos = Math.cos(q.lat * Math.PI / 180);
   for (let k = 0; k < n; k++) {
@@ -1077,6 +1224,7 @@ function simDists(q) {
     F.sib[k] = Math.abs(q.sib - C.sib[k]) / 2;
     F.ord[k] = q.ord >= 0 && C.ord[k] >= 0 ? Math.abs(q.ord - C.ord[k]) / 2 : 0;
     F.cost[k] = Number.isNaN(q.lcost) ? 0 : C.cost[k] == null ? K.missing.cost : Math.min(2, Math.abs(q.lcost - Math.log(C.cost[k] + 5)) / LN3);
+    if (F.crowd) F.crowd[k] = Number.isNaN(q.lcr) || Number.isNaN(C.lcr[k]) ? K.missing.crowd : Math.min(2, Math.abs(q.lcr - C.lcr[k]) / LN2);
   }
   return F;
 }
@@ -1091,13 +1239,15 @@ function simRank(F, pool, w, p0, kn = D.score.knn.k) {
 }
 const DRIVER_K = 100;   // driver effects use the 100 nearest: with 25, a small input change swaps neighbours and adds noise
 
-function scoreCalc(i, withDrivers = true) {
-  const S = D.score, K = S.knn, C = D.comps, B = D.buses, st = STAGES.indexOf(SC.stage), q = simQuery(i), F = simDists(q), w = K.weights;
+function scoreCalc(i, withDrivers = true, mw = SC.mw) {
+  const S = D.score, K = S.knn, C = D.comps, B = D.buses, st = STAGES.indexOf(SC.stage), q = simQuery(i, mw), F = simDists(q), w = K.weights;
   if (!D.poolAll) { D.poolAll = C.y.map((_, k) => k); D.poolIA = D.poolAll.filter((k) => C.ia[k]); }
-  // before an agreement: match against all past requests; after one: only those that signed one; late study: midpoint
+  // before an agreement: match against all past requests; after one: only those that signed one; late study: midpoint.
+  // Each matched share is recalibrated (K.cal, K.cal_ia) before they are combined.
   const run = (Fx, wt, kn) => {
     const a = st <= 2 ? simRank(Fx, D.poolAll, wt, K.p0, kn) : null, b = st >= 2 ? simRank(Fx, D.poolIA, wt, K.p0_ia, kn) : null;
-    return { P: st <= 1 ? a.P : st === 2 ? sigm((logit(a.P) + logit(b.P)) / 2) : b.P, nb: st <= 1 ? a : b };
+    const pa = a && cal(a.P, K.cal), pb = b && cal(b.P, K.cal_ia);
+    return { P: st <= 1 ? pa : st === 2 ? sigm((logit(pa) + logit(pb)) / 2) : pb, nb: st <= 1 ? a : b };
   };
   const base = run(F, w), T = K.typical, ref = withDrivers ? run(F, w, DRIVER_K).P : 0;
   // each input's effect: numbers against a typical past project, region / technology / location against leaving them out
@@ -1106,10 +1256,11 @@ function scoreCalc(i, withDrivers = true) {
     ["region", q.reg, () => run(F, { ...w, region: 0 }, DRIVER_K).P],
     ["tech", TECHS.find((t) => t[0] === SC.tech)[1], () => run(F, { ...w, tech: 0 }, DRIVER_K).P],
     ["geo", [B.cty[i], B.st[i]].filter(Boolean).join(", "), () => run(F, { ...w, geo: 0 }, DRIVER_K).P],
-    ["size", `${fmt(SC.mw)} MW`, () => vs({ lmw: Math.log(T.mw) })],
+    ["size", `${fmt(mw)} MW`, () => vs({ lmw: Math.log(T.mw) })],
     ["kv", `${fmt(B.kv[i])} kV`, () => vs({ lkv: Math.log(T.kv) })],
     ["cost", `$${fmt(SC.cost)}/kW`, () => vs({ lcost: Math.log(T.cost + 5) })],
-  ].filter(([f]) => w[f] && (f !== "cost" || q.costMatched));
+    ["crowd", `${fmt(q.cr, 1)}× capacity`, () => vs({ lcr: Math.log(T.crowd + K.crowd_offset) })],
+  ].filter(([f]) => w[f] && (f !== "cost" || q.costMatched) && (f !== "crowd" || (q.cr != null && T.crowd != null)));
   const terms = st === 4 || !withDrivers ? [] : eff.map(([f, lv, alt]) => ({ k: SIM_LABEL[f], lv, pp: ref - alt() }));
   const Psim = st === 4 ? S.p_construction : base.P;
   // inputs past projects do not record: odds adjustments (permits from EIA-860M; opposition and offtake assumed)
@@ -1145,14 +1296,137 @@ function timeCalc(r) {
   return { q25: quant(rem, 0.25), q50: quant(rem, 0.5), q75: quant(rem, 0.75), pBy: r.P * rem.filter((d) => d <= left).length / rem.length };
 }
 
-function costFor(i, r) {
-  // network cost: the developer's study; else what the most similar studied projects in this region were assigned
-  const R = D.risk, C = D.comps, reg = R.regions[R.rg[i]];
-  const est = riskOf(i, sizeIdx()), [q25, q75] = R.meta.residual_iqr;
-  const cn = SC.cost != null ? [] : nearest(r, (k) => C.cost[k] != null && C.rg[k] === r.q.rg, 25).map((k) => C.cost[k]);
-  return { net: SC.cost ?? (cn.length >= 5 ? quant(cn, 0.5) : est.net),
-    note: SC.cost != null ? "your study" : cn.length >= 5 ? `similar projects' studies · $${fmt(quant(cn, 0.25))}–${fmt(quant(cn, 0.75))}`
-      : reg === "ERCOT" ? "utility-funded in ERCOT" : `atlas estimate · $${fmt(est.net * q25)}–${fmt(est.net * q75)}` };
+// ---- step 3 building blocks ----
+const fmtUsd = (v) => v >= 1e6 ? `$${fmt(v / 1e6, 1)}M` : `$${fmt(v / 1e3)}k`;
+const ALT_KM = 40;   // how far a project may move to reach another substation
+
+function studyDeposit(m) {
+  for (const [top, fixed, per] of AP().order2023.study_deposit) if (top == null || m < top) return fixed + per * m;
+  return 0;
+}
+function gatesFor(m, nuUsd) {
+  // Order 2023 pro forma: deposit held and withdrawal penalty at each gate (pipeline/applicant.py, claim C32)
+  const d = studyDeposit(m);
+  return AP().order2023.gates.map((g) => {
+    const held = d + Math.max(g.deposit_x_study * d, g.deposit_nu * nuUsd);
+    return { key: g.key, name: g.name, held, pen: Math.min(held, Math.max(g.penalty_x_study * d, g.penalty_nu * nuUsd)) };
+  });
+}
+const GATES_NOW = { "Early study": ["cluster"], "Late study": ["restudy", "facilities"], "IA signed": ["lgia"], "Construction": ["lgia"] };
+
+function altSubstation(i, site) {
+  // the best other modelled substation within ALT_KM of where the project sits: fits better first, then cheaper all-in
+  const B = D.buses, R = D.risk, lat = site.lat ?? B.lat[i], lon = site.lon ?? B.lon[i], cos = Math.cos(lat * Math.PI / 180);
+  const f0 = fitOf(i) ?? 0, c0 = costAll(i, SC.mw, site.km).kw;
+  let best = null;
+  for (let j = 0; j < B.n; j++) {
+    // substations only: a bare line tap would need a new switching station, which the position cost does not cover
+    if (j === i || !R.net[j] || B.type[j] === 2 || (B.kv[j] || 0) < 100 || SITES.some((s) => s.bus === j)) continue;
+    const km = Math.hypot((B.lat[j] - lat) * 111, (B.lon[j] - lon) * 111 * cos);
+    if (km > ALT_KM) continue;
+    const f = fitOf(j) ?? 0, kw = costAll(j, SC.mw, km).kw;
+    if (!(f >= f0 + 0.1 || (f >= f0 - 0.02 && kw <= 0.8 * c0))) continue;
+    const key = Math.round(f * 20) * 1e6 - kw;
+    if (!best || key > best.key) best = { i: j, km, f, kw, key };
+  }
+  return best;
+}
+
+function roomHtml(i) {
+  const R = D.risk, q = R.q[i], f = fitGen(i), cr = crowdOf(i), ch = changesAt(i);
+  const nMw = ch.nw.reduce((s, k) => s + D.queue.mw[k], 0), lMw = ch.left.reduce((s, k) => s + D.changes.mw[k], 0);
+  return `<div class="sec"><div class="eyebrow-row"><span class="eyebrow">Room after the queue</span><button class="info no-print" data-info="room" aria-label="About room after the queue">i</button></div>
+    <dl class="kv">
+      <dt>MW free after the queue${SC.svc === "NRIS" ? " (NRIS)" : ""}</dt><dd>${mw(roomOf(i))} MW</dd>
+      <dt>Your ${fmt(SC.mw)} MW still fits</dt><dd style="color:var(${fitBand(f ?? 0)})">${f == null ? "–" : pctTxt(f)}</dd>
+      <dt>Queue ahead</dt><dd>${q ? `${fmt(q[0])} · ${fmt(q[1])} MW` : "none"}</dd>
+      ${q ? `<dt>Expected to be built (P10–P90)</dt><dd>${fmt(q[2])} MW (${fmt(q[3])}–${fmt(q[5])})</dd>
+      <dt>Chance one withdraws (restudy)</dt><dd>${fmt(q[6])}%</dd>` : ""}
+      <dt>Crowding, queue + you</dt><dd>${cr == null ? "–" : `${fmt(cr, 1)}× capacity`}</dd>
+    </dl>
+    <div class="chg"><span class="eyebrow">Since end-2025</span><span class="${ch.nw.length ? "up" : ""}">+${ch.nw.length} new${ch.nw.length ? ` · ${fmt(nMw)} MW` : ""}</span>
+      <span class="${ch.left.length ? "down" : ""}">−${ch.left.length} left${ch.left.length ? ` · ${fmt(lMw)} MW` : ""}</span>
+      ${ch.since ? `<span>since watching (${esc(ch.since.d)}): +${ch.since.add} / −${ch.since.gone}</span>` : ""}
+      <button class="info no-print" data-info="changes" aria-label="About queue changes">i</button></div></div>`;
+}
+
+function sizeHtml(i, site) {
+  const load = isLoad(), sizes = [...new Set([...D.risk.sizes, SC.mw])].sort((a, b) => a - b);
+  const rows = sizes.map((m) => ({ m, f: fitOf(i, m), c: costAll(i, m, site.km), P: load ? null : scoreCalc(i, false, m).P }));
+  return `<div class="sec"><div class="eyebrow-row"><span class="eyebrow">By size</span><button class="info no-print" data-info="size" aria-label="About sizes">i</button></div>
+    <table class="mini"><thead><tr><th>MW</th><th>Fits</th><th>$/kW</th>${load ? "" : "<th>Chance</th>"}</tr></thead><tbody>${rows.map((x) => `<tr class="${x.m === SC.mw ? "on" : ""}">
+      <td class="num">${fmt(x.m)}</td><td class="num" style="color:var(${fitBand(x.f ?? 0)})">${x.f == null ? "–" : pctTxt(x.f)}</td>
+      <td class="num">$${fmt(x.c.kw)}</td>${load ? "" : `<td class="num">${pctTxt(x.P)}</td>`}</tr>`).join("")}</tbody></table></div>`;
+}
+
+function leversHtml(i, site) {
+  const B = D.buses, L = D.lines, load = isLoad(), f0 = fitOf(i) ?? 0, items = [];
+  // 1. the size (or injection cap) that fits with at least even odds
+  if (f0 < 0.5) {
+    let m = SC.mw; while (m > 10 && (fitOf(i, m) ?? 0) < 0.5) m = Math.floor(m * 0.9);
+    if (m > 10 && m < SC.mw) {
+      const hyb = !load && HYBRIDABLE.includes(SC.tech);
+      items.push(`<li><span><b>${load ? `Start at ${fmt(m)} MW` : hyb ? `Inject at most ${fmt(m)} MW` : `Downsize to ${fmt(m)} MW`}</b></span><span class="num">${pctTxt(fitOf(i, m))}</span>
+        <small>${load ? "add the rest in phases" : hyb ? `or keep ${fmt(SC.mw)} MW and store or curtail ${fmt(SC.mw - m)} MW` : "fits at this size"} · $${fmt(costAll(i, m, site.km).kw)}/kW</small></li>`);
+    }
+  }
+  // 2. energy-only service instead of NRIS
+  if (!load && SC.svc === "NRIS") {
+    SC.svc = "ERIS"; const fe = fitGen(i); SC.svc = "NRIS";
+    if (fe != null && fe - f0 >= 0.05) items.push(`<li><span><b>Energy-only service (ERIS)</b></span><span class="num">${pctTxt(fe)}</span><small>no capacity accreditation from this request</small></li>`);
+  }
+  // 3. another substation within reach of where the project sits
+  const alt = altSubstation(i, site);
+  if (alt) items.push(`<li><span><b>${esc(B.name[alt.i])}</b> <small>${esc(B.kvl[alt.i])} kV</small></span><button class="linkbtn no-print" data-addsite="${alt.i}" data-km="${alt.km.toFixed(1)}">Add →</button>
+    <small>${fmt(alt.km)} km from ${esc(site.from && site.from !== "your point" ? site.from : "your site")} · fits ${pctTxt(alt.f)} · $${fmt(alt.kw)}/kW</small></li>`);
+  // 4. the line that limits it: co-fund the upgrade with the projects queued behind it
+  if (!load) {
+    const P = riskOf(i).P, ex = upgradeExposure(i, P);
+    const x = ex.items.sort((a, b) => b.musd - a.musd)[0];
+    if (x) {
+      const qb = L.qb[x.j] || 0;
+      items.push(`<li><span><b>${x.recon ? "Reconductor" : "Upgrade"} ${esc(lineLabel(x.j))}</b></span><button class="linkbtn no-print" data-line="${x.j}">Show</button>
+        <small>≈$${fmt(x.musd, 1)}M · ${fmt(qb)} MW queued behind it · split by MW ≈$${fmt(x.musd * P / (P + qb), 1)}M yours</small></li>`);
+    }
+  } else if (B.gen[i] > 0) {
+    items.push(`<li><span><b>Co-locate with ${fmt(B.gen[i])} MW of existing generation</b></span><small>on-site supply lowers peak draw from the grid</small></li>`);
+  }
+  return `<div class="sec"><div class="eyebrow-row"><span class="eyebrow">What makes it work</span><button class="info no-print" data-info="levers" aria-label="About these options">i</button></div>
+    ${items.length ? `<ul class="levers">${items.join("")}</ul>` : `<p class="note">Fits as planned at this site.</p>`}</div>`;
+}
+
+function cashHtml(i, r, c) {
+  const R = D.risk, reg = R.regions[R.rg[i]], O = AP().order2023;
+  const head = `<div class="eyebrow-row"><span class="eyebrow">Cash at risk</span><button class="info no-print" data-info="cash" aria-label="About deposits and penalties">i</button></div>`;
+  if (O.not_covered.includes(reg)) return `<div class="sec">${head}<p class="note">${esc(reg)}: no FERC Order 2023 deposits; study fees only.</p></div>`;
+  const G = gatesFor(SC.mw, c.net * SC.mw * 1000), cur = SC.inq ? GATES_NOW[SC.stage] || [] : [];
+  const comp = R.meta.completion[reg] || R.meta.completion.national;
+  const reach = STAGES.indexOf(SC.stage) >= 3 ? 1 : Math.min(1, r.P / comp["IA executed"]);
+  const pre = 1 - reach, post = Math.max(0, reach - r.P);
+  const lo = pre * G[0].pen + post * G[3].pen, hi = pre * G[2].pen + post * G[3].pen;
+  const k = cur.length ? G.findIndex((g) => g.key === cur[cur.length - 1]) : -1, nxt = k >= 0 && k < G.length - 1 ? G[k + 1] : null;
+  return `<div class="sec">${head}
+    <table class="mini"><thead><tr><th>Gate</th><th>Held</th><th>Penalty</th></tr></thead><tbody>${G.map((g) => `<tr class="${cur.includes(g.key) ? "on" : ""}">
+      <td>${esc(g.name)}</td><td class="num">${fmtUsd(g.held)}</td><td class="num">${fmtUsd(g.pen)}</td></tr>`).join("")}</tbody></table>
+    <p class="note">Expected penalty ${fmtUsd(lo)}–${fmtUsd(hi)} · chance to reach an agreement ${pctTxt(reach)}</p>
+    ${k >= 0 ? `<p class="note"><b>Withdraw now:</b> ${fmtUsd(G[k].pen)}${nxt ? ` · <b>continue:</b> post ${fmtUsd(Math.max(0, nxt.held - G[k].held))} more` : ""}</p>` : ""}</div>`;
+}
+
+function btnRow(i) {
+  const w = changesAt(i).watched;
+  return `<div class="btn-row no-print"><button class="linkbtn" data-details="${i}">Substation details</button>
+    <button class="ghost" data-watch="${i}" aria-pressed="${w}">${w ? "Watching" : "Watch"}</button><button class="cta" id="sPrint">Export PDF</button></div>`;
+}
+function printInputs(i, reg) {
+  const B = D.buses, load = isLoad();
+  const rows = [["Substation", `${B.name[i]} (${B.kvl[i]} kV, ${reg})`], ["Technology · size", `${SC.tech} · ${fmt(SC.mw)} MW`], ["Target online", SC.target],
+    ...(load ? [] : [["Service", SC.svc], ["Stage · in queue since", SC.inq ? `${SC.stage} · ${SC.qy}` : "Not filed yet"],
+      ["Study cost", SC.cost != null ? `$${fmt(SC.cost)}/kW` : "unknown"], ...SEGS.map(([k, lab]) => [lab, SC[k]])])];
+  return `<dl class="kv print-only">${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>`;
+}
+function siteHead(i, row) {
+  const B = D.buses, site = SITES.find((s) => s.bus === i), reg = D.risk.regions[D.risk.rg[i]];
+  return `<div class="site-head"><span class="pin-n">${row ? row.k + 1 : 1}</span><span class="nm"><b>${esc(site ? siteName(site) : B.name[i])}</b><small>${site ? siteLine(site) : `${esc(B.kvl[i])} kV · ${esc(reg)}`}</small></span></div>`;
 }
 
 // step 3: every site side by side, then the full result for the selected one
@@ -1160,24 +1434,29 @@ function renderCompare() {
   const out = $("#scoreOut"), B = D.buses;
   if (!SITES.length) { out.innerHTML = ""; return; }
   if (!SITES.some((s) => s.bus === SC.bus)) SC.bus = SITES[0].bus;
-  const techName = TECHS.find((x) => x[0] === SC.tech)[1];
-  const rows = SITES.map((s, k) => { const r = scoreCalc(s.bus, false); return { k, s, r, t: timeCalc(r), c: costFor(s.bus, r) }; });
-  const best = Math.max(...rows.map((x) => x.r.P));
+  const techName = TECHS.find((x) => x[0] === SC.tech)[1], load = isLoad();
+  const rows = SITES.map((s, k) => { const r = load ? null : scoreCalc(s.bus, false); return { k, s, r, t: r ? timeCalc(r) : null, c: costAll(s.bus, SC.mw, s.km), f: fitOf(s.bus) }; });
+  const top = (g) => Math.max(...rows.map(g)), star = (v, b) => rows.length > 1 && b >= 0.01 && v === b ? " ★" : "";
+  const fitTd = (x) => `<span style="color:var(${fitBand(x.f ?? 0)})">${x.f == null ? "–" : pctTxt(x.f)}</span>`;
+  const head = load ? ["Fits", "MW free", "$/kW"] : ["Chance", "Fits", "$/kW", `By ${SC.target}`];
+  const cells = (x) => load
+    ? [`<b>${fitTd(x)}</b>${star(x.f, top((y) => y.f ?? 0))}`, mw(roomOf(x.s.bus)), `$${fmt(x.c.kw)}`]
+    : [`<b style="color:var(${bandOf(x.r.P)})">${pctTxt(x.r.P)}</b>${star(x.r.P, top((y) => y.r.P))}`, fitTd(x), `$${fmt(x.c.kw)}`, x.t ? pctTxt(x.t.pBy) : "–"];
+  const row = rows.find((x) => x.s.bus === SC.bus);
   out.innerHTML = `
-    <div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="score" aria-label="How the score is built">i</button></span>
-      <small>${esc(techName)} · ${fmt(SC.mw)} MW · ${esc(SC.stage)}${SC.cost != null ? ` · study $${fmt(SC.cost)}/kW` : ""}</small>
+    <div class="res-head"><span class="eyebrow-row"><b>${esc(SC.name || "Your project")}</b><button class="info" data-info="${load ? "loadmode" : "score"}" aria-label="How the result is built">i</button></span>
+      <small>${esc(techName)} · ${fmt(SC.mw)} MW${load ? "" : ` · ${SC.svc === "NRIS" ? "NRIS" : "energy only"} · ${esc(SC.stage)}`}${SC.cost != null && !load ? ` · study $${fmt(SC.cost)}/kW` : ""}</small>
       <small class="print-only">Interconnection Headroom Atlas · ${NOW.toISOString().slice(0, 10)}</small></div>
-    ${rows.length > 1 ? `<table class="cmp"><thead><tr><th>Site</th><th>Chance</th><th>By ${esc(SC.target)}</th><th>$/kW</th></tr></thead><tbody>${rows.map((x) => `
+    ${rows.length > 1 ? `<table class="cmp c${head.length + 1}"><thead><tr><th>Site</th>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((x) => `
       <tr data-site="${x.k}" class="${x.s.bus === SC.bus ? "on" : ""}"><td><span class="pin-n">${x.k + 1}</span><span class="nm"><b>${esc(siteName(x.s))}</b><small>${esc(B.kvl[x.s.bus])} kV · ${esc(D.risk.regions[D.risk.rg[x.s.bus]])}</small></span></td>
-        <td class="num"><b style="color:var(${bandOf(x.r.P)})">${pctTxt(x.r.P)}</b>${x.r.P === best ? " ★" : ""}</td>
-        <td class="num">${x.t ? pctTxt(x.t.pBy) : "–"}</td><td class="num">$${fmt(x.c.net)}</td></tr>`).join("")}</tbody></table>` : ""}
-    ${detailHtml(SC.bus, rows.length > 1 ? rows.find((x) => x.s.bus === SC.bus) : null)}`;
+        ${cells(x).map((c) => `<td class="num">${c}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}
+    ${load ? loadDetailHtml(SC.bus, rows.length > 1 ? row : null) : detailHtml(SC.bus, rows.length > 1 ? row : null)}`;
   $("#sPrint").onclick = () => print();
 }
 
 function detailHtml(i, row) {
-  const B = D.buses, R = D.risk, S = D.score, C = D.comps, K = S.knn, reg = R.regions[R.rg[i]];
-  const r = scoreCalc(i), t = timeCalc(r), { net, note: costR } = costFor(i, r);
+  const R = D.risk, S = D.score, C = D.comps, K = S.knn, reg = R.regions[R.rg[i]];
+  const site = siteOf(i), r = scoreCalc(i), t = timeCalc(r), c = costAll(i, SC.mw, site.km);
   const band = bandOf(r.P);
   const yr = (q) => Math.floor(NOW_F + q);
   const drv = r.terms.filter((x) => Math.abs(x.pp) >= 0.005).sort((a, b) => Math.abs(b.pp) - Math.abs(a.pp));
@@ -1188,9 +1467,8 @@ function detailHtml(i, row) {
   const OUT = [`<b style="color:var(--bad)">Withdrawn</b>`, `<b style="color:var(--good)">Built</b>`, `<b>Still in queue</b>`];
   const match = (j) => Math.max(0, Math.round(100 * (1 - r.nb.dist[j] / Math.max(r.wsum, 1e-6) / 2)));
   const adjPts = r.terms.filter((x) => x.v != null).reduce((s, x) => s + x.pp, 0);
-  const site = SITES.find((s) => s.bus === i);
   return `
-    <div class="site-head"><span class="pin-n">${row ? row.k + 1 : 1}</span><span class="nm"><b>${esc(site ? siteName(site) : B.name[i])}</b><small>${site ? siteLine(site) : `${esc(B.kvl[i])} kV · ${esc(reg)}`}</small></span></div>
+    ${siteHead(i, row)}
     <div class="sc-top" style="--c:var(${band})"><div class="sc-p">${fmt(100 * r.P)}<small>%</small></div>
       <div><div class="lab">chance to reach operation</div>
         <div class="exp">${r.st === 4 ? `Under construction: ${pctTxt(S.p_construction)} *` : `Similar past projects: ${pctTxt(r.Psim)}${Math.abs(adjPts) >= 0.005 ? ` · your answers ${adjPts >= 0 ? "+" : "−"}${fmt(100 * Math.abs(adjPts))} pts` : ""}`}</div>
@@ -1198,8 +1476,12 @@ function detailHtml(i, row) {
     <div class="metrics">
       <div class="metric"><span class="k">Online by ${esc(SC.target)}</span><span class="v">${t ? pctTxt(t.pBy) : "–"}</span><span class="r">${t ? `if built: ${pctTxt(t.pBy / r.P)}` : ""}</span></div>
       <div class="metric"><span class="k">Expected online</span><span class="v">${t ? yr(t.q50) : "–"}</span><span class="r">${t ? `${yr(t.q25)}–${yr(t.q75)}${r.st === 4 ? " *" : ""}` : ""}</span></div>
-      <div class="metric"><span class="k">Network upgrades</span><span class="v">$${fmt(net)}/kW</span><span class="r">≈$${fmt(net * SC.mw / 1000, 1)}M · ${esc(costR)}</span></div>
+      <div class="metric"><span class="k">All-in cost <button class="info no-print" data-info="allin" data-i="${i}" aria-label="Cost breakdown">i</button></span><span class="v">$${fmt(c.kw)}/kW</span><span class="r">≈$${fmt(c.usdM, 1)}M${c.own ? " · your study" : ` · $${fmt(c.lo)}–${fmt(c.hi)}`}</span></div>
     </div>
+    ${roomHtml(i)}
+    ${sizeHtml(i, site)}
+    ${leversHtml(i, site)}
+    ${cashHtml(i, r, c)}
     <div class="sec"><div class="eyebrow-row"><span class="eyebrow">What drives it</span><button class="info no-print" data-info="drivers" aria-label="About drivers">i</button></div><div class="drivers">${drv.length ? drv.map((x) => `<div class="drv">
       <span>${esc(x.k)} <small>${esc(x.lv)}${x.assume ? " *" : ""}</small></span>
       <span class="axis"><span style="${x.pp >= 0 ? "left" : "right"}:50%;width:${50 * Math.abs(x.pp) / mx}%;background:var(${x.pp >= 0 ? "--good" : "--bad"})"></span></span>
@@ -1207,16 +1489,37 @@ function detailHtml(i, row) {
     <div class="sec"><div class="eyebrow-row"><span class="eyebrow">Most similar past projects</span><button class="info no-print" data-info="matches" aria-label="How projects are matched">i</button></div>
       <p class="note">${K.k} closest of ${fmt(r.nb.ranked.length)}${r.st >= 2 ? " that signed an agreement" : ""}: <b>${cnt[1]} built</b>, ${cnt[0]} withdrawn${cnt[2] ? `, ${cnt[2]} still in queue` : ""}${yrs.length ? ` · median ${fmt(quant(yrs, 0.5), 1)} yrs to operation` : ""}</p>
       <ul class="plist">${top.slice(0, 8).map((k, j) => `<li><span class="n">${esc(C.name[k] || C.poi[k] || "Unnamed request")}</span><span class="num">${match(j)}% match</span>
-        <span class="d">${esc(C.techs[C.t[k]])} · ${fmt(C.mw[k])} MW · ${C.y[k]} · ${esc(C.st[k] || "")}${C.cost[k] != null ? ` · $${fmt(C.cost[k])}/kW` : ""} · ${OUT[C.s[k]]}${C.s[k] === 1 && C.yr[k] != null ? ` in ${fmt(C.yr[k], 1)} yrs` : ""}</span></li>`).join("")}</ul></div>
-    <dl class="kv print-only">${[["Substation", `${B.name[i]} (${B.kvl[i]} kV, ${reg})`], ["Technology · size", `${SC.tech} · ${fmt(SC.mw)} MW`],
-      ["Stage · in queue since", `${SC.stage} · ${SC.qy}`], ["Target online", SC.target], ["Study cost", SC.cost != null ? `$${fmt(SC.cost)}/kW` : "unknown"],
-      ...SEGS.map(([k, lab]) => [lab, SC[k]])].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>
+        <span class="d">${esc(C.techs[C.t[k]])} · ${fmt(C.mw[k])} MW · ${C.y[k]} · ${esc(C.st[k] || "")}${C.cost[k] != null ? ` · $${fmt(C.cost[k])}/kW` : ""}${C.cr && C.cr[k] != null ? ` · ${fmt(C.cr[k], 1)}× crowded` : ""} · ${OUT[C.s[k]]}${C.s[k] === 1 && C.yr[k] != null ? ` in ${fmt(C.yr[k], 1)} yrs` : ""}</span></li>`).join("")}</ul></div>
+    ${printInputs(i, reg)}
     <p class="note print-only">${scoreBasis()}</p>
-    <div class="btn-row no-print"><button class="linkbtn" data-details="${i}">Substation details</button><button class="cta" id="sPrint">Export PDF</button></div>`;
+    ${btnRow(i)}`;
+}
+
+function loadDetailHtml(i, row) {
+  // large load: capacity at summer peak, connection cost and options; no completion odds (generator-queue history does not apply)
+  const B = D.buses, L = D.lines, reg = D.risk.regions[D.risk.rg[i]], site = siteOf(i), f = fitLoad(i), c = costAll(i, SC.mw, site.km);
+  const bl = B.bL[i], j = D.lines.idx.get(bl);
+  const binding = bl === -2
+    ? `<div class="constraint"><b>Substation outlet capacity</b><small>${fmt(0.85 * B.n1[i])} MW with the largest line out</small></div>`
+    : j != null ? `<button class="constraint" data-line="${j}"><b>${esc(lineLabel(j))}</b><small>${fmt(L.lim[j])} MW · ${fmt(Math.max(L.ldP[j] ?? 0, L.ldL[j] ?? 0))}% loaded, ${fmt(L.ldQ[j])}% with queue →</small></button>` : "";
+  return `
+    ${siteHead(i, row)}
+    <div class="sc-top" style="--c:var(${fitBand(f ?? 0)})"><div class="sc-p">${f == null ? "–" : fmt(100 * f)}<small>%</small></div>
+      <div><div class="lab">chance your ${fmt(SC.mw)} MW fits at peak</div><div class="exp">${mw(B.hLq[i])} MW free at summer peak after the queue</div></div></div>
+    <div class="metrics">
+      <div class="metric"><span class="k">MW free at peak</span><span class="v">${mw(B.hLq[i])}</span><span class="r">before queue ${mw(B.hL[i])}</span></div>
+      <div class="metric"><span class="k">Connection <button class="info no-print" data-info="allin" data-i="${i}" aria-label="Cost breakdown">i</button></span><span class="v">$${fmt(c.kw)}/kW</span><span class="r">≈$${fmt(c.usdM, 1)}M</span></div>
+      <div class="metric"><span class="k">Generation here</span><span class="v">${fmt(B.gen[i] || 0)} MW</span><span class="r">existing</span></div>
+    </div>
+    ${binding ? `<div class="sec"><div class="eyebrow-row"><span class="eyebrow">Binding constraint</span><button class="info no-print" data-info="binding" aria-label="About this constraint">i</button></div>${binding}</div>` : ""}
+    ${sizeHtml(i, site)}
+    ${leversHtml(i, site)}
+    ${printInputs(i, reg)}
+    ${btnRow(i)}`;
 }
 function scoreBasis() {
   const K = D.score.knn, v = K.validation;
-  return `Your project is matched against ${fmt(v.n)} past requests filed 2000–2019 (LBNL, with LBNL cost studies); the ${K.k} most similar give the share that reached operation (built = 1, withdrawn = 0, still in queue = its stage's odds). Tested on 2015–2019 filings matched only against earlier ones: AUC ${fmt(v.auc_out_of_time, 2)} (0.5 = coin flip). Permits adjust the result using EIA-860M data; * = team assumption.`;
+  return `Your project is matched against ${fmt(v.n)} past requests filed 2000–2019 (LBNL, with LBNL cost studies) on region, technology, size, voltage, location, filing year${K.weights.crowd ? ", how crowded the substation was" : ""} and study cost; the ${K.k} most similar give the share that reached operation (built = 1, withdrawn = 0, still in queue = its stage's odds)${K.cal ? ", recalibrated against observed outcomes" : ""}. Tested on 2015–2019 filings matched only against earlier ones: AUC ${fmt(v.auc_out_of_time, 2)} (0.5 = coin flip). Permits adjust the result using EIA-860M data; * = team assumption.`;
 }
 
 // ---------------- info popovers ----------------
@@ -1254,8 +1557,27 @@ const INFO = {
   upgrades: (b) => `<p>Lines our model says this project would overload (≥20% of its output flows on them), priced with MISO MTEP24 unit costs: reconductor if the line is heat-limited, otherwise a new parallel line. Your share is split with queued projects that also overload the line.${+b.dataset.more ? " More lines are likely beyond the five tightest." : ""} An independent cross-check on the expected cost.</p>`,
   lineload: "<p>Modeled flow as a share of the usable limit (85% of the screening rating), worst of summer peak and light load. A line that limits many substations is a candidate for reconductoring or storage.</p>",
   score: () => `<p>${scoreBasis()}</p><p><button class="linkbtn" data-claim="C28">How it is built →</button></p>`,
+  service: `<p><b>Energy only (ERIS)</b>: inject where the grid has room, without capacity accreditation. The atlas's headroom uses this screen (lines carrying 20% or more of your output).</p><p><b>Full (NRIS)</b>: deliverable at peak, screened against every line carrying 5% or more. The atlas counts your project as larger by how much tighter that screen is at each substation. In our model both screens usually stop at the same line, so NRIS changes the result only at some substations; ISO deliverability studies are stricter.</p>`,
+  inqueue: `<p><b>No</b>: you are choosing where to file; each site is scored against today's queue there.</p><p><b>Yes</b>: add your stage, the year you entered and your study's network cost. You are matched with past projects at the same stage, and the cash table marks your gate.</p>`,
+  room: `<p><b>MW free after the queue</b>: what can still connect once the active queue ahead is added, each request weighted by its odds of being built.</p><p><b>Still fits</b>: chance your project fits once the queue ahead resolves (10,000 simulations of who withdraws, plus model error).</p><p><b>Crowding</b>: queued MW plus yours ÷ the substation's N-1 branch capacity. Past requests are matched on the same ratio at the time they filed. <button class="linkbtn" data-claim="C29">C29 →</button></p>`,
+  changes: () => `<p><b>New</b>: active requests here with a queue date in 2026 or later.</p><p><b>Left</b>: active here at the end of 2025 (LBNL) and no longer active in the ISO's own file (withdrawn or in service). Only CAISO, MISO, NYISO, PJM and ISO-NE publish that history. <button class="linkbtn" data-claim="C31">C31 →</button></p><p><b>Watch</b> remembers this substation's queue in this browser; after a data update, what changed since then shows here.</p>`,
+  size: `<p>The same site at other sizes: chance it still fits, all-in cost per kW and chance to reach operation. Your size is highlighted.</p>`,
+  levers: () => `<ul><li><b>Size or injection cap</b>: the largest size with at least even odds of fitting. Solar and wind can keep their nameplate and store or curtail the rest.</li><li><b>Energy only</b>: when NRIS is what doesn't fit.</li><li><b>Another substation</b> within ${ALT_KM} km of your site that fits at least 10 points better, or costs 20% less all-in (longer line included).</li><li><b>The limiting line</b>: the largest upgrade this project would trigger (MISO unit costs), and the MW queued behind it that would share it.</li></ul>`,
+  cash: () => { const O = AP().order2023;
+    return `<p>FERC Order 2023 pro forma rules, from law-firm summaries. Your ISO's tariff may differ; ERCOT is not covered. <button class="linkbtn" data-claim="C32">C32 →</button></p>
+    <ul><li><b>With the request</b>: $${fmt(O.application_fee)} fee, the study deposit ($35k + $1k/MW under 80 MW, $150k to 200 MW, $250k above) and a readiness deposit of 2× that. ${fmt(100 * O.site_control.request)}% site control.</li>
+    <li><b>Held</b> rises to 5%, 10% and 20% of your network-upgrade cost at restudy, facilities study and agreement.</li>
+    <li><b>Penalty</b> if you withdraw: 2× study costs (taken as the study deposit) in the cluster study, then 5%, 10%, 20% of network-upgrade cost; never more than what is held.</li>
+    <li>No penalty if your assigned upgrades rose ${fmt(100 * O.exempt_increase.cluster)}% or more in the latest cluster study (${fmt(100 * O.exempt_increase.facilities)}% in the facilities study), or if your withdrawal affects no one.</li></ul>
+    <p><b>Expected penalty</b>: withdrawals before an agreement pay between the cluster-study and facilities-study penalty, after it 20%; odds from your score and the region's stage odds (C17).</p>`; },
+  allin: (b) => { const i = +b.dataset.i, s = siteOf(i), c = costAll(i, SC.mw, s.km);
+    return `<p>${isLoad() ? "" : `<b>Network upgrades</b> $${fmt(c.net)}/kW: ${c.own ? "your study" : "atlas estimate (regional median from cost studies × size vs headroom × voltage × local index)"}.<br>`}
+    <b>Substation position</b> $${fmt(c.poi)}/kW (MISO MTEP24, ${fmt(D.buses.kv[i])} kV).<br>
+    <b>Line to the substation</b> $${fmt(c.tie)}/kW${s.km ? `: ${fmt(s.km, 1)} km × ${AP().gen_tie_route_factor} for routing ≈ $${fmt(c.tieM, 1)}M` : ": none, you picked the substation itself"}.</p>
+    <p><button class="linkbtn" data-claim="C30">C30 →</button></p>`; },
+  loadmode: `<p>A large load connects through the utility's large-load process, not the generator queue, so there is no completion history to score it with.</p><p>Shown instead: MW the substation can serve at summer peak after the generation queue is added, the chance your load fits (model error σ 0.5), connection and line cost, and the line that limits it. Load in our model follows population, so existing data-center clusters are under-counted.</p>`,
   drivers: () => { const T = D.score.knn.typical;
-    return `<p><b>Size, voltage, study cost</b>: points your value adds or costs against a typical past project (${fmt(T.mw)} MW, ${fmt(T.kv)} kV, $${fmt(T.cost)}/kW), with everything else matched the same way.</p><p><b>Region, technology, location</b>: points the result moves because the match uses them (against leaving them out).</p><p>Effects are measured on your ${DRIVER_K} nearest past projects, which is steadier than the ${D.score.knn.k} used for the headline.</p><p><b>Permits, local opposition, offtake</b> are not recorded for past projects, so they adjust the result afterwards: permits from EIA-860M outcomes, * = team assumption. Where a region has no cost studies on record (CAISO, ERCOT), your study cost adjusts the result the same way, using how often studied projects in each cost band were built.</p>`; },
+    return `<p><b>Size, voltage, study cost, substation crowding</b>: points your value adds or costs against a typical past project (${fmt(T.mw)} MW, ${fmt(T.kv)} kV, $${fmt(T.cost)}/kW${T.crowd != null ? `, ${fmt(T.crowd, 2)}× crowded` : ""}), with everything else matched the same way.</p><p><b>Region, technology, location</b>: points the result moves because the match uses them (against leaving them out).</p><p>Effects are measured on your ${DRIVER_K} nearest past projects, which is steadier than the ${D.score.knn.k} used for the headline.</p><p><b>Permits, local opposition, offtake</b> are not recorded for past projects, so they adjust the result afterwards: permits from EIA-860M outcomes, * = team assumption. Where a region has no cost studies on record (CAISO, ERCOT), your study cost adjusts the result the same way, using how often studied projects in each cost band were built.</p>`; },
   matches: () => { const K = D.score.knn, w = K.weights;
     const unused = K.feats.filter((f) => !w[f]).map((f) => SIM_LABEL[f].toLowerCase());
     return `<p>Every past request filed 2000–2019 is compared with your project on ${K.feats.filter((f) => w[f]).map((f) => `${SIM_LABEL[f].toLowerCase()} (×${fmt(w[f], 2)})`).join(", ")}. The weights were tuned so that, scored the same way, past projects are ranked as well as possible.${unused.length ? ` Also tested, but no added signal: ${unused.join(", ")}.` : ""}</p><p>Match % = 100 − half the average per-input difference. Projects past an interconnection agreement are matched only with past projects that signed one; in late study the result is midway (in log-odds) between matching at filing and after an agreement.</p>`; },
@@ -1297,6 +1619,7 @@ function wire() {
   $("#minkv").onchange = () => map.setFilter("buses", minKvFilter());
   $("#linecolor").onchange = restyle;
   $("#zin").onclick = () => map.zoomIn(); $("#zout").onclick = () => map.zoomOut();
+  $("#projForm").addEventListener("click", onSeg);
   $("#openMethod").onclick = () => $("#method").showModal();
   $("#openClaims").onclick = () => $("#claims").showModal();
   addEventListener("hashchange", openClaimFromHash);
@@ -1316,6 +1639,8 @@ function wire() {
     const st = e.target.closest("[data-step], [data-goto]"); if (st) { goStep(+(st.dataset.step || st.dataset.goto)); return; }
     const sc = e.target.closest("[data-score]"); if (sc) { addSite(+sc.dataset.score); goStep(3); if (innerWidth <= 760) closeInspector(); return; }
     const dt = e.target.closest("[data-details]"); if (dt) { flyToBus(+dt.dataset.details); showBus(+dt.dataset.details); return; }
+    const wt = e.target.closest("[data-watch]"); if (wt) { toggleWatch(+wt.dataset.watch); renderCompare(); return; }
+    const as = e.target.closest("[data-addsite]"); if (as) { const o = siteOf(SC.bus); addSite(+as.dataset.addsite, o.from && o.from !== "your point" ? o.from : "your site", +as.dataset.km, o.lat, o.lon); return; }
     const rm = e.target.closest("[data-rm]"); if (rm) { removeSite(+rm.dataset.rm); return; }
     const si = e.target.closest("[data-site]"); if (si) { selectSite(+si.dataset.site); return; }
     const hit = e.target.closest("[data-hit]"); if (hit) { pickHit(D.hits[+hit.dataset.hit]); return; }
@@ -1360,7 +1685,7 @@ function wire() {
     const fq = map.getLayoutProperty("queue", "visibility") === "visible" ? map.queryRenderedFeatures(box, { layers: ["queue"] }) : [];
     if (fq.length) { addSite(fq[0].properties.i); return; }
     const n = nearestBus(e.lngLat.lat, e.lngLat.lng);
-    if (n) addSite(n.i, "your point", n.km);
+    if (n) addSite(n.i, "your point", n.km, e.lngLat.lat, e.lngLat.lng);
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#insp").hidden) closeInspector(); });
   const mq = matchMedia("(prefers-color-scheme: dark)"); mq.addEventListener?.("change", restyle);
@@ -1373,6 +1698,7 @@ async function main() {
     return;
   }
   const m = D.meta;
+  restoreState();
   computeRisk();
   $("#c-lines").textContent = fmt(m.counts.lines); $("#c-buses").textContent = fmt(m.counts.buses);
   $("#c-queue").textContent = `${fmt(m.counts.queue_located)} req.`; $("#c-plants").textContent = fmt(D.plants.id.length);
@@ -1384,7 +1710,10 @@ async function main() {
   });
   map.touchZoomRotate.disableRotation();
   map.on("load", () => {
-    addLayers(); wire(); renderProjectForm(); renderKey(); goStep(1); renderMethod(); renderClaims(); openClaimFromHash();
+    addLayers(); wire(); renderProjectForm(); renderMethod(); renderClaims();
+    if (isLoad()) setLens("load"); else renderKey();
+    if (SITES.length) { drawPins(); markSel(SC.bus); }
+    goStep(SITES.length ? 3 : 1); openClaimFromHash();
     $("#loading").hidden = true;
   });
 }

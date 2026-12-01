@@ -9,7 +9,8 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
 
 - `pipeline/`: data pipeline, run in order by `run_all.py`
   1. `fetch_data.py`: downloads all public sources into `data/raw/` (logged in `data/raw/manifest.json`)
-  2. `normalize_queues.py`: 7 ISO queue formats + LBNL into one active-project table
+  2. `normalize_queues.py`: 7 ISO queue formats + LBNL into one active-project table; also `queue_left.parquet`
+     (LBNL end-2025 actives no longer active in the ISO's full-history file: CAISO, MISO, NYISO, PJM, ISO-NE)
      2b. `queue_stats.py`: empirical completion odds (region × stage) and durations from LBNL history
   3. `prepare_eia.py`: EIA-860M/860 fleet by technology, plant grid voltage, NERC region
   4. `build_network.py`: buses from HIFLD line endpoints + OSM names; line parameters; interconnection seam cuts
@@ -21,8 +22,10 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
      6b. `risk_model.py`: risk per bus × project size (cost, time, queue-ahead simulation, fit, index)
      6c. `project_model.py`: project risk score for the map's "Score my project" dialog (`score.json`,
      `comps.json`); reuses `success_factors.py` (exploratory analysis of LBNL outcomes)
-  7. `export_map.py`: compact JSON for the web map
-  8. `claims.py`: recomputes every quantitative claim (C1–C23) with sources and steps into
+  7. `export_map.py`: compact JSON for the web map; `changes.json` (queue changes) and `meta.json.applicant`
+     (Order 2023 deposit/penalty rules, line-cost routing factor, load σ from `applicant.py`, the single source
+     for the page and claims C30/C32)
+  8. `claims.py`: recomputes every quantitative claim (C1–C32) with sources and steps into
      `map/data/claims.json`, shown in the map's "Claims & calculations" panel. Rule: any new number
      we cite must be added here, not computed ad hoc in the terminal.
 - `map/index.html` + `map/data/*.json`: MapLibre web map in Claude-artifact format (no doc skeleton).
@@ -79,8 +82,12 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   retune, ~13 min). The page re-implements the distance (`simDists` in `index.html`): keep both in sync.
   Permits (EIA-860M), opposition and offtake (assumptions) adjust the odds afterwards; so does study cost
   in regions without cost studies (CAISO, ERCOT), where matching on it would drag every match out of region.
-  K = largest of 25/50/75/100 within 0.01 AUC of the best (steadier scores; currently 100). The logistic model (C24)
-  stays as a benchmark. Left out on purpose: service type (recorded inconsistently by region) and proposed
+  K = largest of 25/50/75/100 within 0.01 AUC of the best (steadier scores; currently 75). The logistic model (C24)
+  stays as a benchmark. Substation crowding at filing ((earlier active MW at the same bus + own MW) / N-1 capacity,
+  C29) is a matching input at weight 0.25, added with the other weights fixed: a full `--tune` in Nov 2026 matched
+  the in-sample AUC but scored 0.633 out of time (vs 0.666), so check out-of-time AUC before adopting any retune.
+  Scores are recalibrated (logit(P') = a + b·logit(P), fitted on all past requests with still-active ones at their
+  stage odds; `knn.cal`, `knn.cal_ia`). Testing only on resolved requests biases recent cohorts low. Left out on purpose: service type (recorded inconsistently by region) and proposed
   COD (LBNL stores the latest date, which leaks the outcome).
   The EIA-860M archive lives in `data/raw/eia860m_archive/` because `prepare_eia.py` takes the
   alphabetically last file in `data/raw/eia860m/`.

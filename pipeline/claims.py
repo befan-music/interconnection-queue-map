@@ -724,7 +724,8 @@ def c28_similarity():
             "geo": f"km between POIs / {k['geo_km']}; 1 if unknown", "year": "years between filings / 10 (new = 2019)",
             "sib": "parallel filings level (0, 1–2, 3+) difference / 2",
             "ord": "county ordinance level difference / 2 (solar, wind)",
-            "cost": "|ln((a+5)/(b+5))| / ln 3 of study $/kW; 1 if no study on record"}
+            "cost": "|ln((a+5)/(b+5))| / ln 3 of study $/kW; 1 if no study on record",
+            "crowd": "|log2((a+0.25)/(b+0.25))| of substation crowding at filing (C29); 0.5 if unknown"}
     rows = [[f, dist[f], f"{w[f]:g}"] for f in k["feats"]]
     claim("C28", "Matching a new project to similar past projects",
           f"AUC {v['auc']:.2f} · {100 * v['decile_low']:.0f}% → {100 * v['decile_high']:.0f}% built",
@@ -742,7 +743,8 @@ def c28_similarity():
            "in a queue count with their region × stage odds (C17), so recent cohorts, whose resolved part is mostly early "
            "withdrawals, are not biased towards failure. Attributes: region, technology, "
            "MW, POI voltage and location (located LBNL history), parallel filings, county ordinance (C24), interconnection "
-           f"agreement, and network cost from LBNL cost studies where one exists ({n(v['n_cost'])} requests).",
+           f"agreement, network cost from LBNL cost studies where one exists ({n(v['n_cost'])} requests), and how crowded "
+           f"the substation was when the request was filed (C29; {n(v.get('n_crowd', 0))} requests).",
            "Distance to each past project = Σ weight × per-input distance (table). The K nearest give "
            f"P(built) = (sum of their outcomes + {k['m']} × base rate) / (K + {k['m']}).",
            f"Weights and K were tuned by random search (71 weight sets) and coordinate refinement, maximising AUC on "
@@ -750,8 +752,20 @@ def c28_similarity():
            f"within a year). K is the largest neighbour count within 0.01 AUC of the best "
            f"(AUC by K: {', '.join(f'{kk}: {a:.3f}' for kk, a in v['auc_by_k'].items())}), because with few "
            f"neighbours one project's score jumps when an input changes slightly. Chosen: K = {v['k']}.",
+           f"The substation-crowding weight (C29) was added later with the other weights fixed: of 0, 0.25, 0.5, 1 and 2, "
+           f"{w.get('crowd', 0):g} raised the leave-cluster-out AUC most ({v.get('auc_no_crowd', 0):.3f} → {v['auc']:.3f}) while the "
+           f"out-of-time AUC moved {v.get('auc_oot_no_crowd', 0):.3f} → {v['auc_out_of_time']:.3f}. A full retune with crowding "
+           "matched the in-sample AUC but did worse out of time, so it was not adopted.",
            f"Out-of-time check: past projects filed 2015–2019 scored only from those filed by 2014: AUC "
-           f"{v['auc_out_of_time']:.2f}, predicted {100 * v['oot_pred']:.0f}% built vs {100 * v['oot_actual']:.0f}% actual.",
+           f"{v['auc_out_of_time']:.2f}, predicted {100 * v['oot_pred']:.0f}% built vs {100 * v['oot_actual']:.0f}% actual "
+           "among those already resolved (mostly early withdrawals for these cohorts)."]
+          + ([f"Calibration: the matched share P is mapped to logit(P') = {k['cal']['a']:.2f} + {k['cal']['b']:.2f} × logit(P) "
+              f"(after an agreement: {k['cal_ia']['a']:.2f} + {k['cal_ia']['b']:.2f} × logit(P)), fitted on the leave-cluster-out "
+              f"scores of all {n(v['n'])} past requests with still-active ones at their stage odds. Mean score "
+              f"{100 * v['mean_all_pred_raw']:.1f}% → {100 * v['mean_all_pred_cal']:.1f}% against {100 * v['mean_all_actual']:.1f}% "
+              f"observed; for 2015–2019 filings scored only from earlier ones, {100 * v['oot_all_pred_raw']:.0f}% → "
+              f"{100 * v['oot_all_pred_cal']:.0f}% against {100 * v['oot_all_actual']:.0f}%."] if "cal" in k else [])
+          + [
            f"With a study cost: AUC {v['auc_cost_with']:.2f} on the {n(v['n_cost'])} requests that have one, vs "
            f"{v['auc_cost_without']:.2f} when cost is left out of the match.",
            f"After an interconnection agreement (matched only with past projects that signed one): AUC {v['auc_ia']:.2f} "
@@ -764,6 +778,119 @@ def c28_similarity():
           "county (C8), and the 2000–2019 outcomes reflect older queue rules. Validation can only use resolved requests, "
           "which for recent filings skew to early withdrawals, so mid-range scores look a few points high against them.",
           SCORE_USE, "similarity.py")
+
+
+def c29_crowding():
+    m = json.loads((PROCESSED / "project_model.json").read_text())
+    ct, v = m["crowding"], m["knn"]["validation"]
+    lab, built, cnt = ct["labels"], ct["built"], ct["n"]
+    rows = [["All regions", *[f"{100 * b:.0f}%" for b in built]], ["Requests", *[n(x) for x in cnt]]]
+    rows += [[r, *["–" if b is None else f"{100 * b:.0f}%" for b in bs]] for r, bs in sorted(ct["by_region"].items())]
+    hi = sum(b * c for b, c in zip(built[2:], cnt[2:])) / max(sum(cnt[2:]), 1)
+    claim("C29", "Crowded substations: fewer projects get built",
+          f"{100 * built[0]:.0f}% built under 0.5× → {100 * hi:.0f}% above 1×",
+          f"Of the requests filed 2000–2019 that were built or withdrawn, {100 * built[0]:.0f}% were built when the queue already "
+          f"at their substation plus their own MW was under half its N-1 branch capacity, against {100 * hi:.0f}% above 1×. "
+          "The score matches a new project with past ones on this ratio, computed from today's queue.",
+          "Calculation",
+          [LBNL_SRC("q_date, wd_date, on_date, q_status, mw_1, poi_name, county"),
+           src("data/raw/hifld/transmission_lines.geojson", "line ratings by voltage class (C9), N-1 branch capacity per bus")],
+          ["Place every LBNL request (2000–2025, any status) on a substation (C8).",
+           "For each request, add the MW of earlier requests at the same substation still active on its filing date: filed "
+           "before it and not yet withdrawn or online. Missing withdrawal or online dates take the regional median duration "
+           "for that outcome; still-active requests count as active until today.",
+           "Crowding = (that MW + the request's own MW) ÷ the substation's N-1 branch capacity (sum of its line limits less the "
+           "largest, floored at 50 MW), the same capacity the map's queue-pressure lens uses.",
+           "Built share by crowding band, for requests filed 2000–2019 that were built or withdrawn.",
+           f"In the similarity score (C28) it is one more input: AUC {v['auc']:.3f} with it, {v.get('auc_no_crowd', float('nan')):.3f} "
+           f"with its weight set to zero (out of time {v['auc_out_of_time']:.3f} vs {v.get('auc_oot_no_crowd', float('nan')):.3f}). "
+           "Region, size, voltage and location already carry much of the same information, so the gain is small; it mainly "
+           "lets the score tell two nearby substations apart."],
+          {"columns": ["Built share", *lab], "rows": rows},
+          f"N-1 capacity comes from today's network model; most lines predate the filings, but some were added since. Requests "
+          f"placed by county (C8) may sit on the wrong substation. {n(ct['n_unknown'])} resolved requests could not be placed.",
+          SCORE_USE, "project_model.py")
+
+
+def c30_all_in_cost():
+    import applicant
+    m = json.loads((PROCESSED / "risk_meta.json").read_text())["miso"]
+    rf = applicant.GEN_TIE_ROUTE_FACTOR
+    rows = [[f"{kv} kV", f"${nl:.2f}M", f"${nl * rf * 10 / 1.609:.1f}M", f"${nl * rf * 10 / 1.609 * 1e6 / 200e3:,.0f}"]
+            for kv, nl in zip(m["kv"], m["new_line_musd_per_mile"]) if kv >= 115]
+    claim("C30", "All-in connection cost", f"network + substation position + line × {rf} routing",
+          "The atlas's cost per kW for a site adds three parts: network upgrades (the developer's study, else the atlas "
+          "estimate at the exact size), one new breaker position at the substation, and the line from the project to the "
+          "substation.",
+          "Assumption-based arithmetic",
+          [src("data/raw/costs/miso_cost_guide_mtep24.pdf", "Tables 4.1-1 (new line per mile), 4.2-1 (add 1 position)"),
+           {"name": "Team assumption", "file": "pipeline/applicant.py", "detail": "GEN_TIE_ROUTE_FACTOR", "url": None, "retrieved": ""}],
+          ["Network upgrades: the developer's study cost if given; otherwise the atlas estimate (risk model, C19–C20), "
+           "interpolated in log MW between the modelled sizes. ERCOT: none (utility-funded). Large loads: not estimated.",
+           "Substation position: MISO MTEP24 'add 1 position, breaker-and-a-half' at the substation voltage (C23) ÷ project kW.",
+           f"Line to the substation: straight-line km from the place the developer typed or clicked × {rf} for routing, in miles, "
+           "× MISO's new single-circuit line cost per mile at the substation voltage. Zero when a substation is picked directly.",
+           "The range shown applies the spread of studies around the atlas estimate (interquartile) to the network part."],
+          {"columns": ["Voltage", "New line per mile", "10 km line", "per kW at 200 MW"], "rows": rows},
+          "Lines to a project are often built at a lower voltage or shared with neighbours, so this can overstate them; "
+          "land, permitting and the project's own substation are not included.",
+          ["Atlas: Score my project (all-in cost, size table, other substations)"], "applicant.py")
+
+
+def c31_queue_changes():
+    left = pd.read_parquet(INTERIM / "queue_left.parquet")
+    q = pd.read_parquet(INTERIM / "queue_projects.parquet")
+    ch = json.loads((MAP_DATA / "changes.json").read_text())
+    new = q[pd.to_datetime(q.q_date, errors="coerce").dt.year >= 2026]
+    isos = sorted(set(left.iso) | set(new.iso))
+    rows = [[i, n((new.iso == i).sum()), gw(new.mw[new.iso == i].sum()), n((left.iso == i).sum()), gw(left.mw[left.iso == i].sum())]
+            for i in isos]
+    rows.append(["Total", n(len(new)), gw(new.mw.sum()), n(len(left)), gw(left.mw.sum())])
+    claim("C31", "What changed in the queue since end-2025",
+          f"{n(len(new))} new · {n(len(left))} left ({gw(left.mw.sum(), 0)} GW)",
+          f"{n(len(left))} requests ({gw(left.mw.sum(), 0)} GW) that LBNL listed as active at the end of 2025 are no longer active in "
+          f"their ISO's October 2026 file; {n(len(new))} active requests carry a 2026 queue date.",
+          "Calculation",
+          [LBNL_SRC("q_status, q_id, region"), *[src(f"data/raw/queues/{f}", "full history of queue IDs") for f in
+                                                 ("caiso_public_queue.xlsx", "miso_queue.json", "nyiso_queue.xlsx", "pjm_queue.xlsx", "isone_queue.html")]],
+          ["Left: LBNL requests active at end-2025 whose queue ID the ISO's live file lists (that file also covers withdrawn and "
+           "completed requests) but not among its active ones. Only CAISO, MISO, NYISO, PJM and ISO-NE publish that history.",
+           f"Placed on the substation their LBNL record was matched to ({n(len(ch['uid']))} of them).",
+           "New: active requests with a queue date in 2026 or later (queue dates are missing for some ISOs' requests)."],
+          {"columns": ["ISO", "New", "New GW", "Left", "Left GW"], "rows": rows},
+          "Left mixes withdrawals and projects that entered service. SPP, ERCOT and the non-ISO utilities cannot be checked.",
+          ["Atlas: Score my project (queue changes, watch)"], "normalize_queues.py")
+
+
+def c32_order2023():
+    import applicant
+    O = applicant.ORDER_2023
+    rows = []
+    for mw_, nu_kw in ((50, 50), (200, 100), (500, 150)):
+        for g in applicant.gates(mw_, nu_kw * mw_ * 1000):
+            rows.append([f"{mw_} MW, ${nu_kw}/kW", g["gate"], f"${g['held'] / 1e6:,.2f}M", f"${g['penalty'] / 1e6:,.2f}M"])
+    claim("C32", "Deposits and withdrawal penalties (FERC Order 2023)", "2× study deposit → 20% of upgrades",
+          "Under FERC Order 2023's pro forma procedures, a request posts a study deposit and twice that as a readiness deposit; "
+          "the readiness deposit rises to 5%, 10% and 20% of the assigned network-upgrade cost, and a withdrawal costs a matching "
+          "penalty. The atlas applies these to each site's estimated upgrade cost.",
+          "Source table",
+          [{"name": s["name"], "file": "pipeline/applicant.py", "detail": "ORDER_2023", "url": s["url"], "retrieved": "2026-11-25"}
+           for s in O["sources"]],
+          [f"Application fee ${O['application_fee']:,} (nonrefundable). Study deposit: $35,000 + $1,000/MW below 80 MW, $150,000 for "
+           "80–200 MW, $250,000 above.",
+           "Held at each gate = study deposit + readiness deposit, which is 2× the study deposit with the request, then the larger "
+           "of that and 5% (cluster restudy), 10% (facilities study), 20% (agreement) of the network-upgrade cost.",
+           "Withdrawal penalty: 2× study costs during the cluster study (study costs taken as the study deposit), then 5%, 10%, "
+           "20% of network-upgrade cost; capped at the amount held (Order 2023-A).",
+           f"Waived if assigned network-upgrade costs rose {100 * O['exempt_increase']['cluster']:.0f}% or more in the latest cluster "
+           f"study report ({100 * O['exempt_increase']['facilities']:.0f}% in the facilities study), or if the withdrawal does not "
+           "affect other requests.",
+           "Expected penalty on the page: chance of reaching an agreement = P(built) ÷ the region's odds after an agreement (C17); "
+           "withdrawals before it pay between the cluster-study and facilities-study penalty, after it 20%."],
+          {"columns": ["Example", "Gate", "Held", "Penalty if withdrawn"], "rows": rows},
+          "Law-firm summaries of the order, not the tariff text. ISOs and utilities filed their own compliance tariffs with "
+          "different amounts and timing; ERCOT is not FERC-jurisdictional. Requests in transition processes follow other rules.",
+          ["Atlas: Score my project (cash at risk)"], "applicant.py")
 
 
 def main():
@@ -799,7 +926,11 @@ def main():
     c26_permits()
     c27_assumptions()
     c28_similarity()
-    out = {"generated": str(date.today()), "claims": CLAIMS}
+    c29_crowding()
+    c30_all_in_cost()
+    c31_queue_changes()
+    c32_order2023()
+    out ={"generated": str(date.today()), "claims": CLAIMS}
     (MAP_DATA / "claims.json").write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
     for c in CLAIMS:
         log(f"{c['id']:>4} {c['title']}: {c['value']}")

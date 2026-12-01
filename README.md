@@ -54,7 +54,7 @@ Every downloaded file is logged with URL, retrieval time and SHA-256 in `data/ra
 | Step | Script | Output |
 |---|---|---|
 | 1 | `fetch_data.py` | `data/raw/**` |
-| 2 | `normalize_queues.py`: 7 ISO formats + LBNL into one schema, phase-standardized | `data/interim/queue_projects.parquet` |
+| 2 | `normalize_queues.py`: 7 ISO formats + LBNL into one schema, phase-standardized; requests that left a queue since end-2025 | `data/interim/queue_projects.parquet`, `queue_left.parquet` |
 | 2b | `queue_stats.py`: completion odds by region and stage; durations to agreement and operation | `data/processed/queue_stats.json` |
 | 3 | `prepare_eia.py`: fleet by tech, plant grid voltage, NERC region | `data/interim/{generators,plants}.parquet` |
 | 4 | `build_network.py`: snap line ends into buses, name them, assign line parameters, cut interconnection seams | `data/interim/{nodes,lines}.parquet` |
@@ -63,7 +63,7 @@ Every downloaded file is logged with URL, retrieval time and SHA-256 in `data/ra
 | 6 | `build_model.py`: load, dispatch, DC power flow, PTDF headroom, queue-loaded case, five tightest constraints per bus | `data/processed/*.parquet`, `model_summary.json` |
 | 6b | `risk_model.py`: cost, time, queue-ahead simulation and risk index per bus and project size | `data/processed/risk.parquet`, `risk_meta.json` |
 | 6c | `project_model.py`: project risk score (chance to reach operation) from LBNL outcomes, cost studies, EIA-860M permits, NREL ordinances | `map/data/{score,comps}.json` |
-| 7 | `export_map.py`: compact JSON for the browser | `map/data/*.json` |
+| 7 | `export_map.py`: compact JSON for the browser (incl. queue changes, and the Order 2023 / line-cost rules from `applicant.py`) | `map/data/*.json` |
 | 8 | `claims.py`: recomputes every number cited in our documents, with sources and steps | `map/data/claims.json` (atlas panel *Claims & calculations*) |
 
 ## Model
@@ -137,18 +137,41 @@ Signals: **green** ≥ 250 MW after queue · **yellow** 75–250 MW · **red** <
 
 ## Project risk score ("Score my project")
 
-The atlas opens as a three-step flow. **1 Project:** the developer describes their project (technology,
-size, stage, queue date, target date, study cost, permits, local opposition, offtake).
-**2 Location:** they type a town, county or substation (Census gazetteer, `map/data/places.json`) or click
-anywhere on the map; a place connects at the nearest modelled substation of 100 kV or more. Up to five
-locations can be added. **3 Score:** a comparison table of all locations, then for the selected one
-the chance of reaching operation, the chance of being online by the target year, the expected online year,
-network-upgrade cost, the drivers in percentage points, and comparable past projects. It exports to PDF.
+The atlas opens as a three-step flow built around the applicant's decisions: where to file, how big,
+whether the cash at risk is worth it, and (once queued) whether to continue.
+**1 Project:** technology (or a large load such as a data center), size, target date, service type
+(energy-only ERIS or NRIS), and permits, local opposition and offtake. "Already in a queue?" adds stage,
+queue year and study cost. **2 Location:** a town, county or substation (Census gazetteer,
+`map/data/places.json`) or a map click; a place connects at the nearest modelled substation of 100 kV or more,
+and the distance is priced as a line to the substation. Up to five locations. **3 Score:** a comparison table
+(chance to reach operation, chance the project still fits after the queue, all-in $/kW, chance of being online
+by the target year), then for the selected site:
+
+- **Room after the queue**: MW free, chance this size still fits, the queue ahead and its restudy risk,
+  substation crowding, and queue changes since end-2025 (C31). *Watch* remembers a substation's queue in the
+  browser and shows what changed after a data update.
+- **By size**: fit, all-in $/kW and chance at 50–1,000 MW and the project's own size.
+- **What makes it work**: the largest size (or injection cap with storage) that fits with even odds,
+  energy-only service when NRIS is what doesn't fit, the best other substation within 40 km, and the
+  largest line upgrade the project would trigger with the MW queued behind it.
+- **Cash at risk** (C32): deposits held and withdrawal penalties at each gate under FERC Order 2023's pro forma
+  procedures, applied to the estimated upgrade cost, with an expected penalty; for queued projects, the cost of
+  withdrawing now versus continuing. ISO tariffs differ; ERCOT is not covered.
+- **All-in cost** (C30): network upgrades (the study, else the atlas estimate at the exact size) + a substation
+  position + the line from the site (MISO cost per mile × 1.2 routing).
+- **Large load**: peak headroom after the queue, chance the load fits, connection cost and the binding line;
+  no completion odds (loads do not go through the generator queue).
+
+The project, its sites and watched substations are kept in the browser (localStorage) only. Everything
+exports to PDF.
 
 - **Similarity matching** (C28, `similarity.py`): the project is compared with all 19,761 requests filed
-  2000–2019 on region, technology, size, POI voltage, location, filing year and study cost (weighted distance,
-  weights tuned on the history). The 100 most similar give the share that reached operation (built 1, withdrawn 0,
-  still queued = its stage's odds). Tested on 2015–2019 filings matched only against earlier ones it beats the
+  2000–2019 on region, technology, size, POI voltage, location, filing year, study cost and substation
+  crowding at filing (C29: queued MW + own MW ÷ N-1 branch capacity, from the located LBNL history). The 75
+  most similar give the share that reached operation (built 1, withdrawn 0, still queued = its stage's odds),
+  recalibrated (logit(P') = a + b·logit(P)) on all past requests with still-active ones at their stage odds.
+  Weights were tuned on the history; the crowding weight was added with the others fixed, because a full
+  retune did worse out of time. Tested on 2015–2019 filings matched only against earlier ones it beats the
   logistic regression of C24; numbers in C28. Parallel filings and county ordinances were tested and dropped
   (no added signal).
 - **Study cost** (C25): 63% of requests assigned < $10/kW of network upgrades were built, 3% of those > $400/kW.

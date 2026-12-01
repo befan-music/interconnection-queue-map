@@ -15,7 +15,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import MANIFEST, MAP_DATA, PROCESSED, RAW, log  # noqa: E402
+import applicant  # noqa: E402
+from common import INTERIM, MANIFEST, MAP_DATA, PROCESSED, RAW, log  # noqa: E402
+from normalize_queues import norm_id  # noqa: E402
 
 PREC = 1e4
 
@@ -122,9 +124,25 @@ def export_places():
     dump("places.json", {"n": col(p.n), "s": col(p.s), "k": col(p.k), "la": col(p.la, 3), "lo": col(p.lo, 3)})
 
 
+def export_changes():
+    """changes.json: requests active in LBNL's end-2025 snapshot that have left their ISO queue since
+    (normalize_queues.py), placed on the bus their LBNL record was matched to. New filings since then are
+    the queue.json requests with a 2026 queue date."""
+    left = pd.read_parquet(INTERIM / "queue_left.parquet")
+    loc = pd.read_parquet(INTERIM / "lbnl_located.parquet", columns=["region", "q_id", "node"])
+    loc["uid"] = loc.region.astype(str) + ":" + loc.q_id.map(norm_id)
+    left["node"] = left.uid.map(loc.drop_duplicates("uid").set_index("uid").node).fillna(-1).astype(int)
+    left = left[left.node >= 0]
+    dump("changes.json", {"since": "2025-12-31", "uid": col(left.uid), "name": col(left.project_name),
+                          "mw": col(left.mw, 1), "type": col(left.type), "phase": col(left.phase),
+                          "iso": col(left.iso), "node": col(left.node)})
+
+
 def main():
     if "places" in sys.argv:   # python -I pipeline/export_map.py places   (only the place list)
         return export_places()
+    if "changes" in sys.argv:  # python -I pipeline/export_map.py changes  (only the queue changes)
+        return export_changes()
     buses = gpd.read_parquet(PROCESSED / "buses.parquet")
     lines = gpd.read_parquet(PROCESSED / "lines.parquet")
     queue = pd.read_parquet(PROCESSED / "queue.parquet")
@@ -233,9 +251,11 @@ def main():
         "queue_by_match": queue.groupby("match_method").size().to_dict(),
         "signals": mb.gen_signal.value_counts().to_dict(),
         "sources": sorted(sources.values(), key=lambda s: s["source"]),
+        "applicant": applicant.export(),
     }
     dump("meta.json", meta)
     export_places()
+    export_changes()
 
 
 if __name__ == "__main__":
