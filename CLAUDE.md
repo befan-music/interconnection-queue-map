@@ -32,6 +32,8 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   Run locally with `python -I pipeline/serve_map.py` (wraps it into `_site/` like the Pages workflow).
   UI rule: keep on-page text minimal (data, labels, colour keys); explanations and definitions go behind
   "i" buttons (`<button class="info" data-info="key">`, text in the `INFO` object in `index.html`).
+  The page opens on an intro (`#intro`): only the map, blurred, and one box with the three steps and the CTA
+  "Review your interconnection project"; CSS `:has(#intro:not([hidden]))` hides the panel until it is clicked.
   The side panel is a 3-step flow: 1 Project (developer's inputs, `SC` object) → 2 Location (a click anywhere on
   the map places the project, `LOC`; radius default 10 miles, slider 1–200 plus a number field for any size; "Go to"
   search only moves the map) → 3 Estimate (every past request in `comps.json` within the radius, or the nearest one if

@@ -344,7 +344,27 @@ details.model summary { cursor: pointer; font-weight: 600; font-size: 12.5px; co
   .attrib { top: calc(12px + env(safe-area-inset-top, 0px)); bottom: auto; right: auto; left: max(12px, env(safe-area-inset-left, 0px)); }
   .mapkey { left: max(12px, env(safe-area-inset-left, 0px)); bottom: auto; top: calc(56px + env(safe-area-inset-top, 0px)); max-width: calc(100vw - 80px); }
 }
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+/* ---- intro: only the map, blurred, and one box with the three steps and the call to action ---- */
+#map { transition: filter .35s ease; }
+body:has(#intro:not([hidden])) #map { filter: blur(6px) saturate(.85); }
+body:has(#intro:not([hidden])) .rail, body:has(#intro:not([hidden])) .mapkey, body:has(#intro:not([hidden])) .zoom, body:has(#intro:not([hidden])) .inspector { visibility: hidden; }
+body:has(#intro:not([hidden])) .loading div { visibility: hidden; }
+.intro { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 16px;
+  background: color-mix(in srgb, var(--bg) 30%, transparent); }
+.intro[hidden] { display: none; }
+.intro-box { width: min(420px, 100%); display: grid; gap: 18px; padding: 26px 26px 24px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--rule); box-shadow: var(--shadow); }
+.intro-box h2 { margin: 0; font: 700 30px/1.05 var(--f-display); letter-spacing: .01em; text-wrap: balance; }
+.intro-box h2 span { color: var(--accent); }
+.intro-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.intro-steps li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; align-items: center; font-size: 14.5px; }
+.intro-steps .n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); font: 600 14px/1 var(--f-mono); }
+.intro-steps b { font: 600 18px/1 var(--f-display); letter-spacing: .02em; margin-right: 6px; }
+.intro-steps span.t { color: var(--muted); }
+.intro .cta { padding: 13px 14px; font-size: 18px; }
+.intro .cta:disabled { opacity: .55; cursor: progress; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } #map { transition: none; } }
 @media print {
   :root:not(#_print) {
     --bg: #ffffff; --panel: #ffffff; --panel-2: #f2f5f6; --ink: #16202a; --muted: #5a6772; --rule: #d6dde1;
@@ -362,6 +382,18 @@ details.model summary { cursor: pointer; font-weight: 600; font-size: 12.5px; co
 <div id="map" role="application" aria-label="Map of US transmission substations and lines"></div>
 
 <div class="loading" id="loading"><div><b>Interconnection Headroom Atlas</b><span id="loadmsg">Loading grid model…</span></div></div>
+
+<div class="intro" id="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+  <div class="intro-box">
+    <h2 id="introTitle">Interconnection <span>Headroom</span> Atlas</h2>
+    <ol class="intro-steps">
+      <li><span class="n">1</span><span><b>Project</b><span class="t">what you plan to build</span></span></li>
+      <li><span class="n">2</span><span><b>Location</b><span class="t">click where on the map</span></span></li>
+      <li><span class="n">3</span><span><b>Estimate</b><span class="t">odds, cost and time from past projects nearby</span></span></li>
+    </ol>
+    <button class="cta" id="introGo" disabled>Loading the grid…</button>
+  </div>
+</div>
 
 <aside class="rail" id="rail" aria-label="Project risk score">
   <div class="rail-head">
@@ -1823,6 +1855,7 @@ function wire() {
 
 async function main() {
   try { await load(); } catch (err) {
+    $("#intro").hidden = true;   // show the error, not the intro
     $("#loadmsg").textContent = "The model data could not be loaded. If you opened this file directly, serve the map folder over HTTP (python -m http.server) and reload.";
     return;
   }
@@ -1844,6 +1877,10 @@ async function main() {
     if (hasLoc()) { drawLoc(); markSel(SC.bus); }
     goStep(hasLoc() ? 3 : 1); openClaimFromHash();
     $("#loading").hidden = true;
+    // the intro stays until its call to action: the map is blurred behind it and the panel hidden
+    const go = $("#introGo");
+    go.textContent = "Review your interconnection project →"; go.disabled = false; go.focus();
+    go.onclick = () => { $("#intro").hidden = true; $("#railBody").focus?.(); };
   });
 }
 main();
