@@ -71,6 +71,9 @@ ahead. Product thesis: `context.md`. Market analysis (TAM/SAM/SOM, competitors, 
   (`#intelPrint`, `body.print-intel`), since a modal dialog does not flow over pages.
   Privacy rules are enforced in SQL (RLS + security-definer functions) and tested by `supabase/tests/schema_test.cjs`
   (PGlite). Headless tests can inject `window.ATLAS_TEST_CLOUD` (an object with `auth` and `rpc`) instead of Supabase.
+  Demo data: `node supabase/seed/mock_applications.mjs` logs in as a user (email + password asked) and saves 20 mock
+  applications of every technology through `save_application`, with what the page gives a map click (nearest
+  substation, town label, nearby estimate); fixed ids, so re-running updates them; `--dry-run` lists, `--delete` removes.
 - `data/`: git-ignored, re-create with `python -I pipeline/run_all.py --fetch` (~1 h, OSM is slowest)
 
 ## Environment notes (Windows)
